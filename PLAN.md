@@ -205,22 +205,35 @@ the same ingest path for both:
 
 - **Table**
   - A header row shows the column names, cut with `…` to the column width.
-  - The top row is the selected row, in reverse video.
   - Sorted by `(ts, id)`, newest at the top by default. The timestamp
     header shows `▼` or `▲`.
   - The header row is a focus stop. Enter on it flips newest at the top or
     the bottom. Timestamp is the only sort key, so the header has no column
     cursor.
-  - `↑`/`↓` scroll the view one row, and PgUp/PgDn one page, which is the
-    height of the table. There are no jump keys, because Home/End scroll
+  - One row is selected, in reverse video. Enter opens it in the detail pane.
+    When the table doesn't have focus, the selected row stays highlighted, but
+    faint, so you can see where Tab will bring you back.
+  - `↑`/`↓` move the selection one row. The view scrolls one row only when the
+    selection would leave the screen, as in `htop`. `↑` on the newest row
+    leaves the table (see Focus).
+  - Paging moves the view by one page, which is the height of the table, and
+    keeps the selection on the same screen line. Past either end, the
+    selection stops on the first or last row. The paging keys are
+    PgUp/PgDn, Shift+`↑`/`↓` and Cmd+`↑`/`↓`, because MacBook keyboards have
+    no PgUp/PgDn keys. Cmd reaches logi only in terminals that pass it on,
+    through the kitty keyboard protocol, as `super+up` and `super+down`;
+    Terminal.app, iTerm2, kitty and Ghostty keep it by default. Shift is the
+    one the key hints show. There are no jump keys, because Home/End scroll
     columns.
-  - While the newest row is at the top, the table follows new rows, and the
-    status bar shows `following`. Scrolling away pauses following, and the
-    status bar shows `paused`. The view stays anchored on the top row's
-    `(ts, id)`, so late lines don't shift what you're reading. Scrolling up
-    to the newest row again resumes following.
+  - While the newest row is selected, the table follows new rows, and the
+    status bar shows `following`. Moving the selection off the newest row
+    pauses following, and the status bar shows `paused`. The view stays
+    anchored on the top row's `(ts, id)`, and the selection stays on its row,
+    so late lines don't shift what you're reading. Selecting the newest row
+    again resumes following.
   - A line that arrives late with an old time can appear below the top row,
-    but the top row never moves.
+    but the top row never moves. It can push the selection down a line, and
+    the selection stays on the same row while it is on screen.
 - **Default columns.** Every known field except `_raw` and the time field. The
   timestamp comes first, then a level-like field and a message-like field when
   detected, then every other field in the order it first appeared. When `_raw`
@@ -258,8 +271,8 @@ the same ingest path for both:
   - A newline in a value shows as `↵`.
 - **Detail pane.** Enter opens the selected row's pretty-printed JSON in
   place of the table. Names are blue, strings green, numbers yellow, booleans
-  cyan and `null` gray. Long lines wrap. `↑`/`↓` and PgUp/PgDn scroll it. Esc
-  closes it.
+  cyan and `null` gray. Long lines wrap. `↑`/`↓` scroll it by one line. Esc
+  closes it. It pages with the same keys as the table.
 - **Column picker**
   - `c` opens it, with type-to-narrow search over all known fields except
     `_raw`. Space toggles an entry. The timestamp isn't an entry, because it
@@ -294,9 +307,12 @@ the same ingest path for both:
 - **Focus**
   - Tab cycles focus histogram → filter → table.
   - `↑`/`↓` also walk that chain: down from the histogram goes to the filter,
-    down from the filter goes to the table header, down from the header goes
-    to row 0, and down from row 0 goes to row 1. Hidden panes are skipped.
-  - Tab into the table lands on the selected row, not the header.
+    down from the filter goes to the table header, and down from the header
+    goes to the newest row. Up retraces it, from the newest row only: on any
+    other row, `↑` moves the selection. Hidden panes are skipped.
+  - Tab into the table lands on the selected row, not the header. Entering
+    the table with `↓` from the header selects the newest row, which resumes
+    following.
   - `/` focuses the filter, and unhides it if it was hidden. It does nothing
     while the detail pane is shown, which Esc closes first.
   - The table has focus at startup.
@@ -317,12 +333,12 @@ the same ingest path for both:
     `^C quit`, because `/` and `q` are typed as text there. In the detail
     pane, it has no `/ filter`, because `/` does nothing there.
   - Pane keys:
-    - Row: `↑↓ scroll`, `⏎ detail`, `←→ columns`, `c picker`.
+    - Row: `↑↓ select`, `⇧↑↓ page`, `⏎ detail`, `←→ columns`, `c picker`.
     - Header: `⏎ flip order`, `←→ columns`.
     - Histogram: `←→ cursor`, `+- zoom`, `= live`.
     - Filter: `⏎ apply`.
     - Picker: `space toggle`, `^X reset`, `esc close`.
-    - Detail: `↑↓ scroll`, `esc close`.
+    - Detail: `↑↓ scroll`, `⇧↑↓ page`, `esc close`.
   - The hints use the short view of bubbles `help`: faint text, with `•`
     between hints. Each pane declares its keys once, as `key.Binding`s, and
     those both handle the keys and render the hints.
@@ -379,7 +395,7 @@ the same ingest path for both:
 | `logstore/` | The DuckDB lifecycle (memory limit, temp directory), schema, the Appender, and the window, count and histogram queries. It also turns filters into SQL. The only package that writes SQL. |
 | `kql/` | Filter parser, parsing straight into a `logstore.Filter`, with no separate AST. |
 | `tui/` | Root model: layout, focus, the keys no pane handles, what one pane passes to another (such as the filter), status bar. |
-| `tui/table/`, `tui/histogram/`, `tui/filterbar/`, `tui/picker/`, `tui/detail/` | One package per pane, with its own keys and queries. The table holds its page query, its scroll position and its default columns. |
+| `tui/table/`, `tui/histogram/`, `tui/filterbar/`, `tui/picker/`, `tui/detail/` | One package per pane, with its own keys and queries. The table holds its page query, its scroll position, its selection and its default columns. |
 | `cmd/genlogs/` | Synthetic log generator: streams like `tail -f` by default, writes a sized batch with `-size-mb`. For manual runs. |
 
 ## Deliverables
@@ -417,22 +433,25 @@ one feature.
 |---|---|---|
 | F1 | Enter opens a row's pretty-printed JSON in a frame titled with its timestamp, Esc closes it. | `tui/detail`. |
 | F2 | `/` focuses a filter bar. `level:error` plus Enter filters the table. Typos show an inline error. | `tui/filterbar`, `kql` with a single `field:value` term parsed into a `logstore.Filter`, which `logstore` renders as `WHERE`, cancelling superseded queries. The root model applies it on Enter, and shows a parse error under the bar. |
-| F3 | `service:billing AND (level:warn OR level:error)`, `NOT level:debug`. | Boolean operators, parentheses, implicit AND. |
-| F4 | `http.status>=500`. | Numeric comparisons with `TRY_CAST`. |
-| F5 | `msg:cache*`, `msg:*timeout`, `msg:*reset*`. | Wildcards at the front and back. |
-| F6 | `level:~ERROR`. | Case-insensitive terms. |
-| F7 | A bare `timeout` matches anywhere in the values. | Free-text terms over `vals`. |
-| F8 | Tab and `↑`/`↓` move between filter and table: filter, header, row 0, row 1. | Header row with the column names, focus chain in the root model, header as a stop. |
-| F9 | A histogram above the filter, filling in live as rows load. | `tui/histogram`, bucket query, bucket size from the terminal width, throttled refresh. Joins the focus chain. |
-| F10 | The histogram reshapes when the filter changes. | Filter shared between the histogram and table queries. |
-| F11 | In the histogram, `←`/`→` move a cursor, and `+`/`-` zoom around it. | Window state: span and cursor. |
-| F12 | Zooming or panning narrows the table to the visible window. | Window combined with the filter (AND) in table queries. |
-| F13 | `=` jumps back to the live edge and follows. Panning away stops following. | Pinned and unpinned states, linked to table follow. |
-| F14 | `c` opens a column picker, with "All fields" and every field checked. Unchecking a field hides its column, and new fields then stay hidden. | `tui/picker`, "All fields" entry, list of known fields with type-to-narrow search. |
-| F15 | Adding columns past the screen width makes the table scroll: `←`/`→` by one column, Home/End to the first or last. The timestamp stays put, and `‹`/`›` in the header show hidden columns. | Column offset with clamping, timestamp pinned first behind `│`, header markers, the next column cut off at the right edge, the 18-cell local timestamp, `↵` for newlines. |
-| F16 | Columns are remembered on the next run, including with another file. Fields missing from that file stay hidden until they appear. | `columns` written to and read from the config file: unset for "All fields", the shown fields for a list, `[]` for none. Writing a single key back to the selected config file. |
-| F17 | Ctrl+X in the picker restores the default columns. | Reset to "All fields", plus removing `columns` from the config file. |
-| F18 | Enter on the table header flips newest at the top or the bottom, with `▼`/`▲` on the timestamp header, and it's remembered. | Order toggle, follow at either end, persisted. |
-| F19 | Ctrl+G, Ctrl+F and Ctrl+T hide and show the panes, and it's remembered. `/` brings the filter back. | Pane visibility in the config file, layout reflow, Ctrl+F removed from the text input's key map. |
-| F20 | `logi --hide-histogram /tmp/app.log` and `LOGI_HIDE_LOG=1 logi …`. | `--hide-*` flags and environment variables, through config precedence. |
-| F21 | Key hints for the focused pane on the left of the status bar, then `/`, `^G^F^T` and `q`. They change as focus moves. A narrower terminal drops the global keys, then all hints, and the status stays whole. | bubbles `help` over the `key.Binding`s that each pane's `keyMap` already handles keys with, the root's bindings as the global tail (a disabled binding shows no hint), and the fallback from all hints to pane keys to none. |
+| F3 | `↑`/`↓` move a highlighted row, and the view scrolls only at the edges. PgUp/PgDn, Shift+`↑`/`↓` and Cmd+`↑`/`↓` page the table and the detail pane. Enter opens the selected row. Following pauses while another row than the newest is selected. | A selection in the table, kept by its row while late lines arrive, paging that keeps it on its screen line, follow tied to selecting the newest row, `shift+up`/`shift+down` and `super+up`/`super+down` bindings next to `pgup`/`pgdown`. |
+| F4 | `↓` in the filter moves focus to the table, and `↑` on the newest row moves it back. The selected row turns faint while the table doesn't have focus. | Focus chain in the root model, the table leaving on `↑` from the newest row through a message, `Focus` and `Blur` on the table. |
+| F5 | Tab cycles focus between the filter and the table, landing on the selected row. | Tab in the root's key map, walking the same chain as the arrows. |
+| F6 | A header row shows the column names. `↑`/`↓` stop on it between the filter and the newest row. | Header row cut with `…` to the column widths, the header as a focus stop, `↓` from it selecting the newest row. |
+| F7 | `service:billing AND (level:warn OR level:error)`, `NOT level:debug`. | Boolean operators, parentheses, implicit AND. |
+| F8 | `http.status>=500`. | Numeric comparisons with `TRY_CAST`. |
+| F9 | `msg:cache*`, `msg:*timeout`, `msg:*reset*`. | Wildcards at the front and back. |
+| F10 | `level:~ERROR`. | Case-insensitive terms. |
+| F11 | A bare `timeout` matches anywhere in the values. | Free-text terms over `vals`. |
+| F12 | A histogram above the filter, filling in live as rows load. | `tui/histogram`, bucket query, bucket size from the terminal width, throttled refresh. Joins the focus chain. |
+| F13 | The histogram reshapes when the filter changes. | Filter shared between the histogram and table queries. |
+| F14 | In the histogram, `←`/`→` move a cursor, and `+`/`-` zoom around it. | Window state: span and cursor. |
+| F15 | Zooming or panning narrows the table to the visible window. | Window combined with the filter (AND) in table queries. |
+| F16 | `=` jumps back to the live edge and follows. Panning away stops following. | Pinned and unpinned states, linked to table follow. |
+| F17 | `c` opens a column picker, with "All fields" and every field checked. Unchecking a field hides its column, and new fields then stay hidden. | `tui/picker`, "All fields" entry, list of known fields with type-to-narrow search. |
+| F18 | Adding columns past the screen width makes the table scroll: `←`/`→` by one column, Home/End to the first or last. The timestamp stays put, and `‹`/`›` in the header show hidden columns. | Column offset with clamping, timestamp pinned first behind `│`, header markers, the next column cut off at the right edge, the 18-cell local timestamp, `↵` for newlines. |
+| F19 | Columns are remembered on the next run, including with another file. Fields missing from that file stay hidden until they appear. | `columns` written to and read from the config file: unset for "All fields", the shown fields for a list, `[]` for none. Writing a single key back to the selected config file. |
+| F20 | Ctrl+X in the picker restores the default columns. | Reset to "All fields", plus removing `columns` from the config file. |
+| F21 | Enter on the table header flips newest at the top or the bottom, with `▼`/`▲` on the timestamp header, and it's remembered. | Order toggle, follow at either end, persisted. |
+| F22 | Ctrl+G, Ctrl+F and Ctrl+T hide and show the panes, and it's remembered. `/` brings the filter back. | Pane visibility in the config file, layout reflow, Ctrl+F removed from the text input's key map. |
+| F23 | `logi --hide-histogram /tmp/app.log` and `LOGI_HIDE_LOG=1 logi …`. | `--hide-*` flags and environment variables, through config precedence. |
+| F24 | Key hints for the focused pane on the left of the status bar, then `/`, `^G^F^T` and `q`. They change as focus moves. A narrower terminal drops the global keys, then all hints, and the status stays whole. | bubbles `help` over the `key.Binding`s that each pane's `keyMap` already handles keys with, the root's bindings as the global tail (a disabled binding shows no hint), and the fallback from all hints to pane keys to none. |
