@@ -459,18 +459,21 @@ func TestKeys(t *testing.T) {
 		for name, tc := range map[string]struct {
 			key  tea.KeyPressMsg
 			move int
+			line int
 		}{
-			"up":     {press(tea.KeyUp), -1},
-			"down":   {press(tea.KeyDown), 1},
-			"pgup":   {press(tea.KeyPgUp), -page},
-			"pgdown": {press(tea.KeyPgDown), page},
+			"up":     {press(tea.KeyUp), -1, 1},
+			"down":   {press(tea.KeyDown), 1, 3},
+			"pgup":   {press(tea.KeyPgUp), -page, 2},
+			"pgdown": {press(tea.KeyPgDown), page, 2},
 			"shift+up": {
 				tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModShift},
 				-page,
+				2,
 			},
 			"shift+down": {
 				tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift},
 				page,
+				2,
 			},
 		} {
 			m, asked := paused(t)
@@ -482,11 +485,26 @@ func TestKeys(t *testing.T) {
 			require.Equal(t, []logstore.PageQuery{{
 				Selected: selected,
 				Move:     tc.move,
-				Line:     2,
+				Line:     tc.line,
 				Limit:    page,
 				Fields:   []string{"_raw"},
 			}}, *asked, name)
 		}
+	})
+
+	t.Run("the arrows keep the line on the screen", func(t *testing.T) {
+		m, asked := paused(t)
+
+		m.line = 0
+		m, cmd := m.Update(press(tea.KeyUp))
+		cmd()
+
+		m.line = page - 1
+		_, cmd = m.Update(press(tea.KeyDown))
+		cmd()
+
+		require.Equal(t, 0, (*asked)[0].Line)
+		require.Equal(t, page-1, (*asked)[1].Line)
 	})
 
 	t.Run("while following", func(t *testing.T) {
@@ -550,7 +568,7 @@ func TestKeys(t *testing.T) {
 		require.Equal(t, []logstore.PageQuery{
 			{Oldest: true, Limit: page, Fields: []string{"_raw"}},
 			{Oldest: true, Move: -1, Limit: page, Fields: []string{"_raw"}},
-		}, *asked)
+		}, *asked, "the line stops at the top")
 	})
 
 	t.Run("a page sets the selection and resets the moves", func(t *testing.T) {
@@ -573,14 +591,13 @@ func TestKeys(t *testing.T) {
 		require.Zero(t, m.move)
 		require.False(t, m.oldest)
 
-		// The next key starts from the confirmed row.
+		// The next key starts from the confirmed row and line.
 		_, cmd = m.Update(press(tea.KeyUp))
 		cmd()
 
 		require.Equal(t, logstore.PageQuery{
 			Selected: next,
 			Move:     -1,
-			Line:     1,
 			Limit:    page,
 			Fields:   []string{"_raw"},
 		}, (*asked)[1])
