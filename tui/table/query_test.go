@@ -164,23 +164,38 @@ func TestQueries(t *testing.T) {
 			require.Empty(t, *asked)
 		})
 
-		t.Run("while paused keeps from", func(t *testing.T) {
+		t.Run("while paused keeps the selection", func(t *testing.T) {
 			mockRows, asked := asks(t, logstore.Page{})
 
 			m, _ := New(mockRows).SetSize(40, page)
 
-			from := &logstore.Cursor{TS: time.Unix(0, 50), ID: 5}
-			m.from = from
+			selected := &logstore.Cursor{TS: time.Unix(0, 50), ID: 5}
+			m.selected = selected
+			m.line = 2
+			m.following = false
 
 			m, cmd := m.Update(ingest.Ingested{Rows: 9})
 			cmd()
 
 			require.Equal(t, []logstore.PageQuery{{
-				From:   from,
-				Limit:  page,
-				Fields: []string{"_raw"},
+				Selected: selected,
+				Line:     2,
+				Limit:    page,
+				Fields:   []string{"_raw"},
 			}}, *asked)
-			require.Same(t, from, m.from)
+			require.Same(t, selected, m.selected)
+		})
+
+		t.Run("while following asks for the newest row", func(t *testing.T) {
+			mockRows, asked := asks(t, logstore.Page{})
+
+			m, _ := New(mockRows).SetSize(40, page)
+			m.selected = &logstore.Cursor{ID: 5}
+
+			_, cmd := m.Update(ingest.Ingested{Rows: 9})
+			cmd()
+
+			require.Nil(t, (*asked)[0].Selected)
 		})
 
 		t.Run("keeps a move not yet confirmed", func(t *testing.T) {
@@ -310,18 +325,19 @@ func TestQueries(t *testing.T) {
 	})
 
 	t.Run("SetSize", func(t *testing.T) {
-		t.Run("a new height keeps from", func(t *testing.T) {
+		t.Run("a new height keeps the selection", func(t *testing.T) {
 			mockRows, asked := asks(t, logstore.Page{})
 
 			m, _ := New(mockRows).SetSize(40, page)
 
-			from := &logstore.Cursor{ID: 5}
-			m.from = from
+			selected := &logstore.Cursor{ID: 5}
+			m.selected = selected
+			m.following = false
 
 			m, cmd := m.SetSize(40, 10)
 			cmd()
 
-			require.Equal(t, from, (*asked)[0].From)
+			require.Equal(t, selected, (*asked)[0].Selected)
 			require.Equal(t, 10, (*asked)[0].Limit)
 
 			// A page is the new height.
@@ -344,24 +360,28 @@ func TestQueries(t *testing.T) {
 	t.Run("SetFilter", func(t *testing.T) {
 		onlyErrors := logstore.Match{Field: "level", Value: "error"}
 
-		t.Run("queries with the filter and keeps the view", func(t *testing.T) {
-			mockRows, asked := asks(t, logstore.Page{})
+		t.Run("queries with the filter and keeps the selection",
+			func(t *testing.T) {
+				mockRows, asked := asks(t, logstore.Page{})
 
-			m, _ := New(mockRows).SetSize(40, page)
+				m, _ := New(mockRows).SetSize(40, page)
 
-			from := &logstore.Cursor{ID: 5}
-			m.from = from
+				selected := &logstore.Cursor{ID: 5}
+				m.selected = selected
+				m.line = 3
+				m.following = false
 
-			_, cmd := m.SetFilter(onlyErrors)
-			cmd()
+				_, cmd := m.SetFilter(onlyErrors)
+				cmd()
 
-			require.Equal(t, []logstore.PageQuery{{
-				From:   from,
-				Limit:  page,
-				Fields: []string{"_raw"},
-				Filter: onlyErrors,
-			}}, *asked)
-		})
+				require.Equal(t, []logstore.PageQuery{{
+					Selected: selected,
+					Line:     3,
+					Limit:    page,
+					Fields:   []string{"_raw"},
+					Filter:   onlyErrors,
+				}}, *asked)
+			})
 
 		t.Run("later queries keep the filter", func(t *testing.T) {
 			mockRows, asked := asks(t, logstore.Page{})
@@ -418,7 +438,24 @@ func TestQueries(t *testing.T) {
 }
 
 func TestKeys(t *testing.T) {
-	t.Run("each key moves the view", func(t *testing.T) {
+	selected := &logstore.Cursor{TS: time.Unix(0, 50), ID: 5}
+
+	// paused returns a table that has stopped following, with selected on
+	// line 2, and the queries it makes.
+	paused := func(t *testing.T) (Model, *[]logstore.PageQuery) {
+		t.Helper()
+
+		mockRows, asked := asks(t, logstore.Page{})
+
+		m, _ := New(mockRows).SetSize(40, page)
+		m.selected = selected
+		m.line = 2
+		m.following = false
+
+		return m, asked
+	}
+
+	t.Run("each key moves the selection", func(t *testing.T) {
 		for name, tc := range map[string]struct {
 			key  tea.KeyPressMsg
 			move int
@@ -436,70 +473,142 @@ func TestKeys(t *testing.T) {
 				page,
 			},
 		} {
-			mockRows, asked := asks(t, logstore.Page{})
-
-			m, _ := New(mockRows).SetSize(40, page)
+			m, asked := paused(t)
 
 			_, cmd := m.Update(tc.key)
 			require.NotNil(t, cmd, name)
 			cmd()
 
 			require.Equal(t, []logstore.PageQuery{{
-				Move:   tc.move,
-				Limit:  page,
-				Fields: []string{"_raw"},
+				Selected: selected,
+				Move:     tc.move,
+				Line:     2,
+				Limit:    page,
+				Fields:   []string{"_raw"},
 			}}, *asked, name)
 		}
 	})
 
-	t.Run("a page sets from and resets the move", func(t *testing.T) {
-		from := &logstore.Cursor{TS: time.Unix(0, 50), ID: 5}
+	t.Run("while following", func(t *testing.T) {
+		t.Run("keys to newer rows do nothing", func(t *testing.T) {
+			mockRows, asked := asks(t, logstore.Page{})
+
+			m, _ := New(mockRows).SetSize(40, page)
+
+			for _, k := range []rune{tea.KeyUp, tea.KeyPgUp} {
+				_, cmd := m.Update(press(k))
+				require.Nil(t, cmd)
+			}
+
+			require.Empty(t, *asked)
+			require.True(t, m.Following())
+		})
+
+		t.Run("keys to older rows stop following", func(t *testing.T) {
+			mockRows, asked := asks(t, logstore.Page{})
+
+			m, _ := New(mockRows).SetSize(40, page)
+			m.selected = selected
+
+			m, cmd := m.Update(press(tea.KeyDown))
+			cmd()
+
+			require.False(t, m.Following())
+			require.Equal(t, selected, (*asked)[0].Selected)
+			require.Equal(t, 1, (*asked)[0].Move)
+		})
+	})
+
+	t.Run("Home selects the newest row and follows", func(t *testing.T) {
+		m, asked := paused(t)
+		m.move = 3
+		m.oldest = true
+
+		m, cmd := m.Update(press(tea.KeyHome))
+		cmd()
+
+		require.True(t, m.Following())
+		require.Equal(t, []logstore.PageQuery{{
+			Limit:  page,
+			Fields: []string{"_raw"},
+		}}, *asked)
+	})
+
+	t.Run("End selects the oldest row", func(t *testing.T) {
+		mockRows, asked := asks(t, logstore.Page{})
+
+		m, _ := New(mockRows).SetSize(40, page)
+
+		m, cmd := m.Update(press(tea.KeyEnd))
+		cmd()
+		require.False(t, m.Following())
+
+		// A key pressed before the page arrives moves from the oldest row.
+		_, cmd = m.Update(press(tea.KeyUp))
+		cmd()
+
+		require.Equal(t, []logstore.PageQuery{
+			{Oldest: true, Limit: page, Fields: []string{"_raw"}},
+			{Oldest: true, Move: -1, Limit: page, Fields: []string{"_raw"}},
+		}, *asked)
+	})
+
+	t.Run("a page sets the selection and resets the moves", func(t *testing.T) {
+		next := &logstore.Cursor{TS: time.Unix(0, 40), ID: 4}
 		mockRows, asked := asks(t, logstore.Page{
-			From: from,
-			Rows: rawRows("five"),
+			Rows:     rawRows("five", "four"),
+			Selected: next,
+			Line:     1,
 		})
 
 		m, _ := New(mockRows).SetSize(40, page)
-		require.True(t, m.Following())
+		m.oldest = true
 
 		m, cmd := m.Update(press(tea.KeyDown))
 		require.Equal(t, 1, m.move)
 
 		m, _ = m.Update(cmd())
-		require.Same(t, from, m.from)
+		require.Same(t, next, m.selected)
+		require.Equal(t, 1, m.line)
 		require.Zero(t, m.move)
-		require.Equal(t, "five", m.rows[0].Raw)
-		require.False(t, m.Following())
+		require.False(t, m.oldest)
 
 		// The next key starts from the confirmed row.
-		m, cmd = m.Update(press(tea.KeyUp))
+		_, cmd = m.Update(press(tea.KeyUp))
 		cmd()
 
 		require.Equal(t, logstore.PageQuery{
-			From:   from,
-			Move:   -1,
-			Limit:  page,
-			Fields: []string{"_raw"},
+			Selected: next,
+			Move:     -1,
+			Line:     1,
+			Limit:    page,
+			Fields:   []string{"_raw"},
 		}, (*asked)[1])
 	})
 
-	t.Run("a page that reaches the newest row follows again",
-		func(t *testing.T) {
-			mockRows, _ := asks(t, logstore.Page{})
+	t.Run("a page without rows keeps the selection", func(t *testing.T) {
+		m, _ := paused(t)
 
-			m, _ := New(mockRows).SetSize(40, page)
-			m.from = &logstore.Cursor{ID: 5}
-			require.False(t, m.Following())
+		m, cmd := m.Update(press(tea.KeyDown))
+		m, _ = m.Update(cmd())
+
+		require.Same(t, selected, m.selected)
+	})
+
+	t.Run("a page at the newest row doesn't follow again",
+		func(t *testing.T) {
+			m, _ := paused(t)
 
 			m, cmd := m.Update(press(tea.KeyPgUp))
 			m, _ = m.Update(cmd())
 
-			require.True(t, m.Following())
+			require.False(t, m.Following())
 		})
 
 	t.Run("two presses before a page send both", func(t *testing.T) {
 		mockRows, asked := asks(t, logstore.Page{
-			From: &logstore.Cursor{ID: 8},
+			Rows:     rawRows("eight"),
+			Selected: &logstore.Cursor{ID: 8},
 		})
 
 		m, _ := New(mockRows).SetSize(40, page)
@@ -520,11 +629,11 @@ func TestKeys(t *testing.T) {
 		// The first page is dropped by its generation number.
 		m, _ = m.Update(stale)
 		require.Equal(t, 2, m.move)
-		require.Nil(t, m.from)
+		require.Nil(t, m.selected)
 
 		m, _ = m.Update(fresh)
 		require.Zero(t, m.move)
-		require.Equal(t, &logstore.Cursor{ID: 8}, m.from)
+		require.Equal(t, &logstore.Cursor{ID: 8}, m.selected)
 	})
 
 	t.Run("keys don't query before the size is known", func(t *testing.T) {
@@ -536,15 +645,16 @@ func TestKeys(t *testing.T) {
 		require.Empty(t, *asked)
 	})
 
-	t.Run("Enter asks to open the top row", func(t *testing.T) {
+	t.Run("Enter asks to open the selected row", func(t *testing.T) {
 		m := sized(40, page).setRows(rawRows("newest", "older"))
+		m.line = 1
 
 		_, cmd := m.Update(press(tea.KeyEnter))
 		require.NotNil(t, cmd)
 
 		msg, ok := cmd().(OpenMsg)
 		require.True(t, ok)
-		require.Equal(t, "newest", msg.Row.Raw)
+		require.Equal(t, "older", msg.Row.Raw)
 	})
 
 	t.Run("Enter on an empty table does nothing", func(t *testing.T) {

@@ -813,18 +813,46 @@ func TestPage(t *testing.T) {
 		return store, w
 	}
 
+	// requirePage checks the rows of page, newest first, and its selection.
+	requirePage := func(
+		t *testing.T,
+		page Page,
+		ids []int64,
+		selected int64,
+		line int,
+	) {
+		t.Helper()
+
+		require.Equal(t, ids, rowIDs(page.Rows))
+		require.Equal(t, cursorOf(selected), page.Selected)
+		require.Equal(t, line, page.Line)
+	}
+
 	t.Run("an empty store has an empty page", func(t *testing.T) {
 		store, _ := newTestStore(t)
 
-		for _, move := range []int{0, 5, -5} {
-			page, err := store.Page(ctx, PageQuery{Move: move, Limit: 5})
+		for _, q := range []PageQuery{
+			{Limit: 5},
+			{Move: 5, Limit: 5},
+			{Move: -5, Limit: 5},
+			{Selected: cursorOf(3), Line: 2, Limit: 5},
+			{Oldest: true, Limit: 5},
+		} {
+			page, err := store.Page(ctx, q)
 			require.NoError(t, err)
-			require.Nil(t, page.From)
-			require.Empty(t, page.Rows)
+			require.Equal(t, Page{}, page)
 		}
 	})
 
-	t.Run("starts at the newest row without From", func(t *testing.T) {
+	t.Run("a page of no rows is empty", func(t *testing.T) {
+		store, _ := twenty(t)
+
+		page, err := store.Page(ctx, PageQuery{Selected: cursorOf(10)})
+		require.NoError(t, err)
+		require.Equal(t, Page{}, page)
+	})
+
+	t.Run("selects the newest row without Selected", func(t *testing.T) {
 		store, _ := twenty(t)
 
 		page, err := store.Page(
@@ -832,19 +860,81 @@ func TestPage(t *testing.T) {
 			PageQuery{Limit: 5, Fields: []string{"_raw"}},
 		)
 		require.NoError(t, err)
-		require.Nil(t, page.From)
-		require.Equal(t, idRange(20, 16), rowIDs(page.Rows))
+		requirePage(t, page, idRange(20, 16), 20, 0)
 		require.Equal(t, []string{"r"}, page.Rows[0].Values)
-		require.Equal(t, cursorOf(20), page.Rows[0].Cursor())
 	})
 
-	t.Run("starts at From and keeps it without a move", func(t *testing.T) {
-		store, _ := twenty(t)
+	t.Run("Line", func(t *testing.T) {
+		t.Run("puts the selection on that line", func(t *testing.T) {
+			store, _ := twenty(t)
 
-		page, err := store.Page(ctx, PageQuery{From: cursorOf(10), Limit: 5})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(10), page.From)
-		require.Equal(t, idRange(10, 6), rowIDs(page.Rows))
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(10),
+				Line:     2,
+				Limit:    5,
+			})
+			require.NoError(t, err)
+			requirePage(t, page, idRange(12, 8), 10, 2)
+		})
+
+		t.Run("stops at the newer rows there are", func(t *testing.T) {
+			store, _ := twenty(t)
+
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(19),
+				Line:     3,
+				Limit:    5,
+			})
+			require.NoError(t, err)
+			requirePage(t, page, idRange(20, 16), 19, 1)
+		})
+
+		t.Run("stops at the last line", func(t *testing.T) {
+			store, _ := twenty(t)
+
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(10),
+				Line:     9,
+				Limit:    5,
+			})
+			require.NoError(t, err)
+			requirePage(t, page, idRange(14, 10), 10, 4)
+		})
+
+		t.Run("stops at the first line", func(t *testing.T) {
+			store, _ := twenty(t)
+
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(10),
+				Line:     -2,
+				Limit:    5,
+			})
+			require.NoError(t, err)
+			requirePage(t, page, idRange(10, 6), 10, 0)
+		})
+
+		t.Run("moves down to keep the page full", func(t *testing.T) {
+			store, _ := twenty(t)
+
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(2),
+				Limit:    5,
+			})
+			require.NoError(t, err)
+			requirePage(t, page, idRange(5, 1), 2, 3)
+		})
+
+		t.Run("leaves a short table short", func(t *testing.T) {
+			store, w := newTestStore(t)
+			storeRows(t, w, 1, 2, 3)
+
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(1),
+				Limit:    5,
+			})
+			require.NoError(t, err)
+			requirePage(t, page, []int64{3, 2, 1}, 1, 2)
+		})
 	})
 
 	t.Run("rows with equal times order by id", func(t *testing.T) {
@@ -854,56 +944,28 @@ func TestPage(t *testing.T) {
 			storeRow(t, w, id, at(100))
 		}
 
-		from := &Cursor{TS: at(100), ID: 3}
-
-		page, err := store.Page(ctx, PageQuery{From: from, Limit: 2})
-		require.NoError(t, err)
-		require.Equal(t, []int64{3, 2}, rowIDs(page.Rows))
+		two := &Cursor{TS: at(100), ID: 2}
+		three := &Cursor{TS: at(100), ID: 3}
 
 		// Row 3 is newer than row 2, though they share a time.
+		page, err := store.Page(ctx, PageQuery{
+			Selected: two,
+			Move:     -1,
+			Limit:    2,
+		})
+		require.NoError(t, err)
+		require.Equal(t, three, page.Selected)
+		require.Equal(t, []int64{3, 2}, rowIDs(page.Rows))
+
 		page, err = store.Page(ctx, PageQuery{
-			From:  &Cursor{TS: at(100), ID: 2},
-			Move:  -1,
-			Limit: 2,
+			Selected: three,
+			Move:     1,
+			Line:     1,
+			Limit:    2,
 		})
 		require.NoError(t, err)
-		require.Equal(t, from, page.From)
-
-		page, err = store.Page(ctx, PageQuery{From: from, Move: 1, Limit: 2})
-		require.NoError(t, err)
-		require.Equal(t, &Cursor{TS: at(100), ID: 2}, page.From)
-		require.Equal(t, []int64{2, 1}, rowIDs(page.Rows))
-	})
-
-	t.Run("a page from a field leaves out newer rows added later",
-		func(t *testing.T) {
-			store, w := twenty(t)
-
-			storeRows(t, w, 21, 22)
-
-			page, err := store.Page(
-				ctx,
-				PageQuery{From: cursorOf(20), Limit: 5},
-			)
-			require.NoError(t, err)
-			require.Equal(t, idRange(20, 16), rowIDs(page.Rows))
-
-			page, err = store.Page(ctx, PageQuery{Limit: 5})
-			require.NoError(t, err)
-			require.Equal(t, idRange(22, 18), rowIDs(page.Rows))
-		})
-
-	t.Run("a late row older than the top shows below it", func(t *testing.T) {
-		store, w := newTestStore(t)
-		storeRows(t, w, idRange(1, 10)...)
-
-		// Row 11 arrives after row 10 but is older than rows 4 and up.
-		storeRow(t, w, 11, at(35))
-
-		page, err := store.Page(ctx, PageQuery{From: cursorOf(8), Limit: 6})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(8), page.From)
-		require.Equal(t, []int64{8, 7, 6, 5, 4, 11}, rowIDs(page.Rows))
+		require.Equal(t, two, page.Selected)
+		require.Equal(t, []int64{3, 2}, rowIDs(page.Rows))
 	})
 
 	t.Run("Move to older rows", func(t *testing.T) {
@@ -912,145 +974,177 @@ func TestPage(t *testing.T) {
 
 			page, err := store.Page(ctx, PageQuery{Move: 3, Limit: 5})
 			require.NoError(t, err)
-			require.Equal(t, cursorOf(17), page.From)
-			require.Equal(t, idRange(17, 13), rowIDs(page.Rows))
+			requirePage(t, page, idRange(17, 13), 17, 0)
 		})
 
-		t.Run("from a field", func(t *testing.T) {
+		t.Run("from a selected row, keeping its line", func(t *testing.T) {
 			store, _ := twenty(t)
 
 			page, err := store.Page(ctx, PageQuery{
-				From:  cursorOf(15),
-				Move:  4,
-				Limit: 5,
+				Selected: cursorOf(12),
+				Move:     5,
+				Line:     2,
+				Limit:    5,
 			})
 			require.NoError(t, err)
-			require.Equal(t, cursorOf(11), page.From)
-			require.Equal(t, idRange(11, 7), rowIDs(page.Rows))
+			requirePage(t, page, idRange(9, 5), 7, 2)
 		})
 
-		t.Run("stops while the page is full", func(t *testing.T) {
-			store, _ := twenty(t)
-
-			page, err := store.Page(ctx, PageQuery{Move: 100, Limit: 5})
-			require.NoError(t, err)
-			require.Equal(t, cursorOf(5), page.From)
-			require.Equal(t, idRange(5, 1), rowIDs(page.Rows))
-
-			// From a field, too.
-			page, err = store.Page(ctx, PageQuery{
-				From:  cursorOf(10),
-				Move:  10,
-				Limit: 5,
-			})
-			require.NoError(t, err)
-			require.Equal(t, cursorOf(5), page.From)
-		})
-
-		t.Run("keeps From at the end", func(t *testing.T) {
-			store, _ := twenty(t)
-
-			page, err := store.Page(ctx, PageQuery{
-				From:  cursorOf(5),
-				Move:  1,
-				Limit: 5,
-			})
-			require.NoError(t, err)
-			require.Equal(t, cursorOf(5), page.From)
-			require.Equal(t, idRange(5, 1), rowIDs(page.Rows))
-		})
-
-		t.Run("stays on the newest row of a short table", func(t *testing.T) {
-			store, w := newTestStore(t)
-			storeRows(t, w, 1, 2, 3)
-
-			page, err := store.Page(ctx, PageQuery{Move: 2, Limit: 5})
-			require.NoError(t, err)
-			require.Nil(t, page.From)
-			require.Equal(t, []int64{3, 2, 1}, rowIDs(page.Rows))
-		})
-	})
-
-	t.Run("Move to newer rows", func(t *testing.T) {
-		t.Run(
-			"stays on the newest row from the newest row",
+		t.Run("stops at the oldest row, on the last line",
 			func(t *testing.T) {
 				store, _ := twenty(t)
 
-				page, err := store.Page(ctx, PageQuery{Move: -3, Limit: 5})
+				page, err := store.Page(ctx, PageQuery{
+					Selected: cursorOf(7),
+					Move:     5,
+					Line:     2,
+					Limit:    5,
+				})
 				require.NoError(t, err)
-				require.Nil(t, page.From)
-				require.Equal(t, idRange(20, 16), rowIDs(page.Rows))
-			},
-		)
+				requirePage(t, page, idRange(5, 1), 2, 3)
 
-		t.Run("partway returns the field it lands on", func(t *testing.T) {
+				page, err = store.Page(ctx, PageQuery{Move: 100, Limit: 5})
+				require.NoError(t, err)
+				requirePage(t, page, idRange(5, 1), 1, 4)
+			})
+	})
+
+	t.Run("Move to newer rows", func(t *testing.T) {
+		t.Run("partway selects the row it lands on", func(t *testing.T) {
 			store, _ := twenty(t)
 
 			for move, want := range map[int]int64{-1: 11, -3: 13, -9: 19} {
 				page, err := store.Page(ctx, PageQuery{
-					From:  cursorOf(10),
-					Move:  move,
-					Limit: 5,
+					Selected: cursorOf(10),
+					Move:     move,
+					Limit:    5,
 				})
 				require.NoError(t, err)
-				require.Equal(t, cursorOf(want), page.From, "move %d", move)
+				require.Equal(t, cursorOf(want), page.Selected, "move %d", move)
 				require.Equal(t, idRange(want, want-4), rowIDs(page.Rows))
 			}
 		})
 
-		t.Run("landing on the newest row follows", func(t *testing.T) {
-			store, _ := twenty(t)
+		t.Run("stops at the newest row, on the first line",
+			func(t *testing.T) {
+				store, _ := twenty(t)
 
-			page, err := store.Page(ctx, PageQuery{
-				From:  cursorOf(10),
-				Move:  -10,
-				Limit: 5,
+				page, err := store.Page(ctx, PageQuery{
+					Selected: cursorOf(10),
+					Move:     -50,
+					Line:     2,
+					Limit:    5,
+				})
+				require.NoError(t, err)
+				requirePage(t, page, idRange(20, 16), 20, 0)
+
+				page, err = store.Page(ctx, PageQuery{Move: -3, Limit: 5})
+				require.NoError(t, err)
+				requirePage(t, page, idRange(20, 16), 20, 0)
 			})
-			require.NoError(t, err)
-			require.Nil(t, page.From)
-			require.Equal(t, idRange(20, 16), rowIDs(page.Rows))
-		})
+	})
 
-		t.Run("passing the newest row follows", func(t *testing.T) {
-			store, _ := twenty(t)
+	t.Run("Oldest starts at the oldest row", func(t *testing.T) {
+		store, _ := twenty(t)
 
-			page, err := store.Page(ctx, PageQuery{
-				From:  cursorOf(10),
-				Move:  -50,
-				Limit: 5,
-			})
-			require.NoError(t, err)
-			require.Nil(t, page.From)
-			require.Equal(t, idRange(20, 16), rowIDs(page.Rows))
+		page, err := store.Page(ctx, PageQuery{
+			Selected: cursorOf(10),
+			Oldest:   true,
+			Limit:    5,
 		})
+		require.NoError(t, err)
+		requirePage(t, page, idRange(5, 1), 1, 4)
+
+		// The move goes from there.
+		page, err = store.Page(ctx, PageQuery{
+			Selected: cursorOf(10),
+			Move:     -3,
+			Oldest:   true,
+			Limit:    5,
+		})
+		require.NoError(t, err)
+		requirePage(t, page, idRange(5, 1), 4, 1)
 	})
 
 	t.Run("moves by a page and back", func(t *testing.T) {
 		store, _ := twenty(t)
 
-		down, err := store.Page(ctx, PageQuery{Move: 5, Limit: 5})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(15), down.From)
-		require.Equal(t, idRange(15, 11), rowIDs(down.Rows))
+		q := PageQuery{Line: 2, Limit: 5}
+		for _, step := range []struct {
+			move     int
+			selected int64
+			line     int
+		}{
+			{5, 15, 2},
+			{5, 10, 2},
+			{-5, 15, 2},
+			{-5, 20, 0},
+			{-5, 20, 0},
+		} {
+			q.Move = step.move
 
-		down, err = store.Page(
-			ctx,
-			PageQuery{From: down.From, Move: 5, Limit: 5},
-		)
-		require.NoError(t, err)
-		require.Equal(t, idRange(10, 6), rowIDs(down.Rows))
+			page, err := store.Page(ctx, q)
+			require.NoError(t, err)
+			require.Equal(t, cursorOf(step.selected), page.Selected)
+			require.Equal(t, step.line, page.Line)
 
-		up, err := store.Page(
-			ctx,
-			PageQuery{From: down.From, Move: -5, Limit: 5},
-		)
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(15), up.From)
+			q.Selected = page.Selected
+			q.Line = 2
+		}
+	})
 
-		up, err = store.Page(ctx, PageQuery{From: up.From, Move: -5, Limit: 5})
-		require.NoError(t, err)
-		require.Nil(t, up.From, "the last page up reaches the newest row")
-		require.Equal(t, idRange(20, 16), rowIDs(up.Rows))
+	t.Run("newer rows added later stay above a selection",
+		func(t *testing.T) {
+			store, w := twenty(t)
+
+			storeRows(t, w, 21, 22)
+
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(20),
+				Limit:    5,
+			})
+			require.NoError(t, err)
+			requirePage(t, page, idRange(20, 16), 20, 0)
+
+			page, err = store.Page(ctx, PageQuery{Limit: 5})
+			require.NoError(t, err)
+			requirePage(t, page, idRange(22, 18), 22, 0)
+		})
+
+	t.Run("a late row keeps the selection on its line", func(t *testing.T) {
+		t.Run("pushing the rows above it up", func(t *testing.T) {
+			store, w := newTestStore(t)
+			storeRows(t, w, idRange(1, 10)...)
+
+			// Row 11 arrives last but is older than row 8, above the
+			// selected row 6.
+			storeRow(t, w, 11, at(75))
+
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(6),
+				Line:     2,
+				Limit:    5,
+			})
+			require.NoError(t, err)
+			require.Equal(t, []int64{11, 7, 6, 5, 4}, rowIDs(page.Rows))
+			require.Equal(t, 2, page.Line)
+		})
+
+		t.Run("pushing the rows below it down", func(t *testing.T) {
+			store, w := newTestStore(t)
+			storeRows(t, w, idRange(1, 10)...)
+
+			// Row 11 is older than the selected row 6, and newer than 5.
+			storeRow(t, w, 11, at(55))
+
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(6),
+				Line:     2,
+				Limit:    5,
+			})
+			require.NoError(t, err)
+			require.Equal(t, []int64{8, 7, 6, 11, 5}, rowIDs(page.Rows))
+			require.Equal(t, 2, page.Line)
+		})
 	})
 }
