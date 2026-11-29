@@ -14,7 +14,7 @@ import (
 	"github.com/duckdb/duckdb-go/v2"
 )
 
-// fixedColumns is the number of columns before the key columns: id, ts, raw
+// fixedColumns is the number of columns before the field columns: id, ts, raw
 // and vals.
 const fixedColumns = 4
 
@@ -22,7 +22,7 @@ const fixedColumns = 4
 // connection. It is not safe for concurrent use. Rows are visible to queries
 // after Flush.
 //
-// The Appender's columns are fixed when it opens, so when a row has a key the
+// The Appender's columns are fixed when it opens, so when a row has a field the
 // table hasn't seen, the Writer flushes, closes the Appender, adds the
 // columns and opens a new Appender.
 type Writer struct {
@@ -30,12 +30,12 @@ type Writer struct {
 	conn  *sql.Conn
 	app   *duckdb.Appender
 
-	// keys lists the keys with a column, in column order after the fixed
-	// columns.
-	keys []string
-	// pos maps a key to its index in keys.
+	// stored lists the fields that have a column, in column order after the
+	// fixed columns.
+	stored []string
+	// pos maps a field to its index in stored.
 	pos map[string]int
-	// added lists the keys added since the last Flush.
+	// added lists the fields added since the last Flush.
 	added []string
 	// row is the buffer for the values of one row.
 	row []driver.Value
@@ -79,7 +79,7 @@ func (w *Writer) openAppender() error {
 	return nil
 }
 
-// Append adds a row with the value of each key in fields. A key that no row
+// Append adds a row with the value of each of its fields. A field that no row
 // has had before gets a new column, and earlier rows have no value for it.
 // The row isn't visible to queries until Flush.
 //
@@ -101,12 +101,12 @@ func (w *Writer) Append(
 	w.row = w.row[:0]
 	w.row = append(w.row, id, ts.UnixNano(), validUTF8(raw), validUTF8(vals))
 
-	for range w.keys {
+	for range w.stored {
 		w.row = append(w.row, nil)
 	}
 
-	for key, value := range fields {
-		w.row[fixedColumns+w.pos[key]] = validUTF8(value)
+	for field, value := range fields {
+		w.row[fixedColumns+w.pos[field]] = validUTF8(value)
 	}
 
 	err = w.app.AppendRow(w.row...)
@@ -124,15 +124,15 @@ func validUTF8(s string) string {
 	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
-// addColumns adds a column for each key in fields that has none, in sorted
+// addColumns adds a column for each of fields that has none, in sorted
 // order so the result doesn't depend on map iteration.
 func (w *Writer) addColumns(fields map[string]string) error {
 	var missing []string
 
-	for key := range fields {
-		_, ok := w.pos[key]
+	for field := range fields {
+		_, ok := w.pos[field]
 		if !ok {
-			missing = append(missing, key)
+			missing = append(missing, field)
 		}
 	}
 
@@ -149,23 +149,23 @@ func (w *Writer) addColumns(fields map[string]string) error {
 		return fmt.Errorf("close appender: %w", err)
 	}
 
-	for _, key := range missing {
-		name := "k" + strconv.Itoa(len(w.keys)+1)
+	for _, field := range missing {
+		name := "k" + strconv.Itoa(len(w.stored)+1)
 
 		_, err = w.conn.ExecContext(
 			context.Background(),
 			fmt.Sprintf("ALTER TABLE logs ADD COLUMN %s VARCHAR", name),
 		)
 		if err != nil {
-			return fmt.Errorf("add column for key %q: %w", key, err)
+			return fmt.Errorf("add column for field %q: %w", field, err)
 		}
 
-		w.pos[key] = len(w.keys)
-		w.keys = append(w.keys, key)
-		w.added = append(w.added, key)
+		w.pos[field] = len(w.stored)
+		w.stored = append(w.stored, field)
+		w.added = append(w.added, field)
 
 		w.store.mu.Lock()
-		w.store.columns[key] = name
+		w.store.columns[field] = name
 		w.store.mu.Unlock()
 	}
 
@@ -177,7 +177,7 @@ func (w *Writer) addColumns(fields map[string]string) error {
 // Append.
 func (w *Writer) Restamp(beforeID int64, ts time.Time) error {
 	// The UPDATE sees only flushed rows. Flushing the Appender, not the Writer,
-	// leaves the added keys for the next Flush to report.
+	// leaves the added fields for the next Flush to report.
 	err := w.app.Flush()
 	if err != nil {
 		return fmt.Errorf("flush appender: %w", err)
@@ -196,7 +196,7 @@ func (w *Writer) Restamp(beforeID int64, ts time.Time) error {
 	return nil
 }
 
-// Flush makes the appended rows visible to queries. It returns the keys that
+// Flush makes the appended rows visible to queries. It returns the fields that
 // got a column since the last call, in the order they were added, and
 // forgets them.
 func (w *Writer) Flush() ([]string, error) {

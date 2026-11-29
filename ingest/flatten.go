@@ -9,9 +9,9 @@ import (
 	"unicode"
 )
 
-// RawKey is the key of a line that isn't a JSON object. Its value is the
+// RawField is the field of a line that isn't a JSON object. Its value is the
 // whole line.
-const RawKey = "_raw"
+const RawField = "_raw"
 
 // flattener turns a JSON line into flat fields. It reuses its decoder between
 // lines, so it isn't safe for concurrent use.
@@ -22,7 +22,7 @@ type flattener struct {
 }
 
 // newFlattener returns a flattener that accepts the two things real logs get
-// wrong: invalid UTF-8 and duplicate keys.
+// wrong: invalid UTF-8 and duplicate names.
 func newFlattener() *flattener {
 	return &flattener{
 		dec: new(jsontext.Decoder),
@@ -36,10 +36,10 @@ func newFlattener() *flattener {
 // flatten parses line as one JSON object and returns its fields and vals,
 // the values joined with spaces in document order, for free-text search.
 //
-// Nested objects become dotted keys, so {"http":{"status":200}} has the
+// Nested objects become dotted fields, so {"http":{"status":200}} has the
 // field "http.status". A string is its decoded text, a number or boolean is
 // its literal text, and an array is compact JSON text. A null and an empty
-// object have no value, so they have no field. When a key repeats, the last
+// object have no value, so they have no field. When a name repeats, the last
 // value wins in fields, and vals keeps them all.
 //
 // In vals, a string is only its words, so "a\tb  c" is "a b c". Punctuation
@@ -53,7 +53,7 @@ func (f *flattener) flatten(line []byte) (string, map[string]string) {
 	if err != nil {
 		text := string(line)
 
-		return text, map[string]string{RawKey: text}
+		return text, map[string]string{RawField: text}
 	}
 
 	return vals, fields
@@ -62,7 +62,7 @@ func (f *flattener) flatten(line []byte) (string, map[string]string) {
 var errNotObject = errors.New("not a JSON object")
 
 // parse does the work of flatten. It reports any line that isn't exactly one
-// JSON object as an error. It knows about keys, nesting and prefixes, and
+// JSON object as an error. It knows about names, nesting and prefixes, and
 // leaves the text of the values to set.
 func (f *flattener) parse(line []byte) (string, map[string]string, error) {
 	f.reader.Reset(line)
@@ -75,7 +75,7 @@ func (f *flattener) parse(line []byte) (string, map[string]string, error) {
 	var (
 		vals   strings.Builder
 		fields = make(map[string]string)
-		// prefixes[i] is the key prefix inside the i-th open object, such as
+		// prefixes[i] is the field prefix inside the i-th open object, such as
 		// "http." inside "http".
 		prefixes = []string{""}
 	)
@@ -103,7 +103,7 @@ func (f *flattener) parse(line []byte) (string, map[string]string, error) {
 			return "", nil, err
 		}
 
-		key := prefixes[len(prefixes)-1] + name.String()
+		field := prefixes[len(prefixes)-1] + name.String()
 
 		if f.dec.PeekKind() == jsontext.KindBeginObject {
 			_, err = f.dec.ReadToken()
@@ -111,12 +111,12 @@ func (f *flattener) parse(line []byte) (string, map[string]string, error) {
 				return "", nil, err
 			}
 
-			prefixes = append(prefixes, key+".")
+			prefixes = append(prefixes, field+".")
 
 			continue
 		}
 
-		err = f.set(fields, &vals, key)
+		err = f.set(fields, &vals, field)
 		if err != nil {
 			return "", nil, err
 		}
@@ -131,7 +131,7 @@ func (f *flattener) parse(line []byte) (string, map[string]string, error) {
 	return vals.String(), fields, nil
 }
 
-// set reads the next value, which isn't an object, and records it under key.
+// set reads the next value, which isn't an object, and records it as field.
 // What goes in fields and what goes in vals differ for two kinds of value:
 //
 //   - A string is its decoded text in fields, and only its words in vals, so
@@ -143,7 +143,7 @@ func (f *flattener) parse(line []byte) (string, map[string]string, error) {
 func (f *flattener) set(
 	fields map[string]string,
 	vals *strings.Builder,
-	key string,
+	field string,
 ) error {
 	if f.dec.PeekKind() == jsontext.KindBeginArray {
 		value, err := f.dec.ReadValue()
@@ -160,7 +160,7 @@ func (f *flattener) set(
 		}
 
 		text := string(compact)
-		fields[key] = text
+		fields[field] = text
 
 		appendVals(vals, text)
 
@@ -176,12 +176,12 @@ func (f *flattener) set(
 	case jsontext.KindNull:
 	case jsontext.KindString:
 		text := tok.String()
-		fields[key] = text
+		fields[field] = text
 
 		appendWords(vals, text)
 	default:
 		text := tok.String()
-		fields[key] = text
+		fields[field] = text
 
 		appendVals(vals, text)
 	}

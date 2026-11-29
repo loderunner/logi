@@ -1,5 +1,5 @@
 // Package table is the table pane. It loads the rows on screen, newest first,
-// and renders them as a table: a timestamp column, then one column per key.
+// and renders them as a table: a timestamp column, then one column per field.
 package table
 
 import (
@@ -42,7 +42,7 @@ var selectedStyle = lipgloss.NewStyle().Reverse(true)
 //
 // A row's Values are its cells after the timestamp, one per column. When all
 // of them are empty, the row shows its Raw line across those columns instead,
-// which covers lines that aren't JSON and lines without the keys being shown.
+// which covers lines that aren't JSON and lines without the fields being shown.
 type Model struct {
 	source Rows
 	keyMap keyMap
@@ -50,12 +50,13 @@ type Model struct {
 	rows          []logstore.Row
 	width, height int
 
-	// known lists every key seen so far, in order of appearance. timeKey is
-	// the one the timestamp came from, or "" until ingest has found it.
-	// columns are the keys after the timestamp, as defaultKeys picks them.
-	known   []string
-	timeKey string
-	columns []string
+	// fields lists every field seen so far, in order of appearance.
+	// timeField is the one the timestamp came from, or "" until ingest has
+	// found it. columns are the fields shown after the timestamp, as
+	// defaultColumns picks them.
+	fields    []string
+	timeField string
+	columns   []string
 
 	// filter is the filter of every query, or nil for every row.
 	filter logstore.Filter
@@ -69,10 +70,10 @@ type Model struct {
 	// noColumn.
 	message, level int
 
-	// from is the key of the top row on screen, or nil while the table
+	// from is the cursor of the top row on screen, or nil while the table
 	// follows the newest row. It comes from the last page and is never
 	// changed in place, so copies of the model share it.
-	from *logstore.Key
+	from *logstore.Cursor
 	// move is the number of rows the keys have asked to scroll since the last
 	// page arrived: positive is older, negative is newer. Each query repeats
 	// it, so a query that a newer one replaces loses no key press.
@@ -100,9 +101,9 @@ type OpenMsg struct {
 }
 
 // New returns an empty table that loads its pages from source. It shows the
-// raw line as its only column until ingest reports keys.
+// raw line as its only column until ingest reports fields.
 func New(source Rows) Model {
-	columns := defaultKeys(nil, "")
+	columns := defaultColumns(nil, "")
 
 	return Model{
 		source: source,
@@ -149,7 +150,7 @@ func (m Model) Following() bool {
 }
 
 // Update handles the keys that scroll the table and open the selected row,
-// the progress reports of ingest, which bring new rows and keys, and the
+// the progress reports of ingest, which bring new rows and fields, and the
 // pages of its own queries.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -157,7 +158,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.key(msg)
 
 	case ingest.Ingested:
-		m = m.setKnown(msg.NewKeys, msg.TimeKey)
+		m = m.addFields(msg.NewFields, msg.TimeField)
 
 		return m.refresh()
 
@@ -206,15 +207,15 @@ func (m Model) scroll(n int) (Model, tea.Cmd) {
 	return m.refresh()
 }
 
-// setKnown records newly seen keys and the time key and, when they change the
-// default columns, switches to them and forgets the column widths. The query
-// that follows loads the rows for the new columns, and its generation number
-// drops the pages of the old ones.
-func (m Model) setKnown(newKeys []string, timeKey string) Model {
-	m.known = append(m.known, newKeys...)
-	m.timeKey = timeKey
+// addFields records newly seen fields and the time field and, when they
+// change the default columns, switches to them and forgets the column widths.
+// The query that follows loads the rows for the new columns, and its
+// generation number drops the pages of the old ones.
+func (m Model) addFields(newFields []string, timeField string) Model {
+	m.fields = append(m.fields, newFields...)
+	m.timeField = timeField
 
-	columns := defaultKeys(m.known, m.timeKey)
+	columns := defaultColumns(m.fields, m.timeField)
 	if slices.Equal(columns, m.columns) {
 		return m
 	}

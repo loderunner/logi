@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-// timeKeys are the candidates for the time field, by priority. A line's key
-// matches without regard to case.
-var timeKeys = []string{"time", "ts", "timestamp", "@timestamp"}
+// timeCandidates are the candidates for the time field, by priority. A
+// line's field matches without regard to case.
+var timeCandidates = []string{"time", "ts", "timestamp", "@timestamp"}
 
 // Magnitude thresholds that guess the unit of a numeric epoch. A value below
 // maxSeconds is in seconds, below maxMillis in milliseconds, and anything
@@ -104,20 +104,20 @@ func parseEpoch(s string) (time.Time, bool) {
 // known, a row has nothing but its arrival time to go on, which also keeps
 // the order of arrival.
 //
-// The time field is detected once, on the first line that has a candidate key
+// The time field is detected once, on the first line that has a candidate field
 // with a value that parses, and then fixed for the run. Re-detecting per line
 // would let one line with a stray "ts" field change the meaning of the column
 // halfway through a file.
 //
 // When the user names the time field, it is the only candidate. The rest is
-// the same: the key is fixed by the first line where its value parses, so that
-// the rows before it are restamped once.
+// the same: the field is fixed by the first line where its value parses, so
+// that the rows before it are restamped once.
 type stamper struct {
-	// field is the time field the user named, or "" to detect it among
-	// timeKeys.
+	// named is the time field the user named, or "" to detect it among
+	// timeCandidates.
+	named string
+	// field is the time field, or "" until it is detected.
 	field string
-	// key is the time field, or "" until it is detected.
-	key string
 	// last is the ts of the previous row.
 	last time.Time
 }
@@ -128,10 +128,10 @@ type stamper struct {
 func (s *stamper) stamp(
 	fields map[string]string,
 ) (ts time.Time, detected bool) {
-	if s.key == "" {
-		key, t, ok := detectTime(fields, s.field)
+	if s.field == "" {
+		field, t, ok := detectTime(fields, s.named)
 		if ok {
-			s.key = key
+			s.field = field
 			s.last = t
 
 			return t, true
@@ -149,7 +149,7 @@ func (s *stamper) stamp(
 		return now, false
 	}
 
-	value, ok := fields[s.key]
+	value, ok := fields[s.field]
 	if ok {
 		t, ok := parseTime(value)
 		if ok {
@@ -162,54 +162,54 @@ func (s *stamper) stamp(
 
 // detectTime finds the time field among the fields of a line.
 //
-// With a named field, only the key that equals it counts, exactly: the match
-// is case-sensitive, and the key may be a dotted, flattened one such as
-// "log.time". The value must parse.
+// With a named field, only the field that equals it counts, exactly: the
+// match is case-sensitive, and the field may be a dotted, flattened one
+// such as "log.time". The value must parse.
 //
-// Without one, the time field is the first candidate in timeKeys, by
-// priority, whose value parses. A key that equals the candidate wins over one
-// that matches only without regard to case, and among those the smallest key
-// wins, so that the result doesn't depend on map iteration.
+// Without one, the time field is the first candidate in timeCandidates,
+// by priority, whose value parses. A field that equals the candidate wins over
+// one that matches only without regard to case, and among those the smallest
+// field wins, so that the result doesn't depend on map iteration.
 func detectTime(
 	fields map[string]string,
-	field string,
+	named string,
 ) (string, time.Time, bool) {
-	if field != "" {
-		value, ok := fields[field]
+	if named != "" {
+		value, ok := fields[named]
 		if !ok {
 			return "", time.Time{}, false
 		}
 
 		t, ok := parseTime(value)
 
-		return field, t, ok
+		return named, t, ok
 	}
 
-	best := make([]string, len(timeKeys))
+	best := make([]string, len(timeCandidates))
 
-	for key := range fields {
-		for i, candidate := range timeKeys {
-			if !strings.EqualFold(key, candidate) {
+	for field := range fields {
+		for i, candidate := range timeCandidates {
+			if !strings.EqualFold(field, candidate) {
 				continue
 			}
 
 			switch {
 			case best[i] == candidate:
 				// An exact match is final.
-			case key == candidate, best[i] == "", key < best[i]:
-				best[i] = key
+			case field == candidate, best[i] == "", field < best[i]:
+				best[i] = field
 			}
 		}
 	}
 
-	for _, key := range best {
-		if key == "" {
+	for _, field := range best {
+		if field == "" {
 			continue
 		}
 
-		t, ok := parseTime(fields[key])
+		t, ok := parseTime(fields[field])
 		if ok {
-			return key, t, true
+			return field, t, true
 		}
 	}
 

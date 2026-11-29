@@ -6,17 +6,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDefaultKeys(t *testing.T) {
+func TestDefaultColumns(t *testing.T) {
 	tests := []struct {
-		name  string
-		known []string
-		want  []string
+		name   string
+		fields []string
+		want   []string
 	}{
-		{"nothing known", nil, []string{"_raw"}},
+		{"no fields", nil, []string{"_raw"}},
 		{"only the raw line known", []string{"_raw"}, []string{"_raw"}},
 		{"no level or message", []string{"a", "b"}, []string{"a", "b"}},
 		{
-			"the raw line isn't a column next to other keys",
+			"the raw line isn't a column next to other fields",
 			[]string{"_raw", "level", "a", "msg"},
 			[]string{"level", "msg", "a"},
 		},
@@ -37,22 +37,22 @@ func TestDefaultKeys(t *testing.T) {
 			[]string{"message", "a"},
 		},
 		{
-			"other keys follow in order of appearance",
+			"other fields follow in order of appearance",
 			[]string{"a", "msg", "b", "level", "c"},
 			[]string{"level", "msg", "a", "b", "c"},
 		},
 		{
-			"matches without regard to case, and keeps the key's case",
+			"matches without regard to case, and keeps the field's case",
 			[]string{"Level", "MSG"},
 			[]string{"Level", "MSG"},
 		},
 		{
-			"a higher priority candidate wins over an earlier key",
+			"a higher priority candidate wins over an earlier field",
 			[]string{"lvl", "severity", "level", "text", "msg"},
 			[]string{"level", "msg", "lvl", "severity", "text"},
 		},
 		{
-			"the first of keys that differ by case leads",
+			"the first of fields that differ by case leads",
 			[]string{"LEVEL", "level"},
 			[]string{"LEVEL", "level"},
 		},
@@ -62,7 +62,7 @@ func TestDefaultKeys(t *testing.T) {
 			[]string{"levelname", "event"},
 		},
 		{
-			"a dotted key doesn't match",
+			"a dotted field doesn't match",
 			[]string{"log.level", "http.msg"},
 			[]string{"log.level", "http.msg"},
 		},
@@ -70,57 +70,63 @@ func TestDefaultKeys(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, defaultKeys(tt.known, ""))
+			require.Equal(t, tt.want, defaultColumns(tt.fields, ""))
 		})
 	}
 }
 
-func TestDefaultKeysTimeKey(t *testing.T) {
-	t.Run("leaves out the time key", func(t *testing.T) {
+func TestDefaultColumnsTimeField(t *testing.T) {
+	t.Run("leaves out the time field", func(t *testing.T) {
 		require.Equal(
 			t,
 			[]string{"level", "msg", "a"},
-			defaultKeys([]string{"time", "level", "a", "msg"}, "time"),
+			defaultColumns([]string{"time", "level", "a", "msg"}, "time"),
 		)
 	})
 
-	t.Run("leaves out only the key that is the time key", func(t *testing.T) {
-		require.Equal(
-			t,
-			[]string{"ts", "Time"},
-			defaultKeys([]string{"ts", "time", "Time"}, "time"),
-		)
-	})
-
-	t.Run("keeps every key until the time key is known", func(t *testing.T) {
-		require.Equal(
-			t,
-			[]string{"time", "a"},
-			defaultKeys([]string{"time", "a"}, ""),
-		)
-	})
-
-	t.Run("does not mistake an empty key for the absent time key",
+	t.Run(
+		"leaves out only the field that is the time field",
 		func(t *testing.T) {
 			require.Equal(
 				t,
-				[]string{"", "a"},
-				defaultKeys([]string{"", "a"}, ""),
+				[]string{"ts", "Time"},
+				defaultColumns([]string{"ts", "time", "Time"}, "time"),
 			)
 		},
 	)
 
-	t.Run("shows the raw line when only the time key is known",
+	t.Run(
+		"keeps every field until the time field is known",
+		func(t *testing.T) {
+			require.Equal(
+				t,
+				[]string{"time", "a"},
+				defaultColumns([]string{"time", "a"}, ""),
+			)
+		},
+	)
+
+	t.Run("does not mistake an empty field for the absent time field",
+		func(t *testing.T) {
+			require.Equal(
+				t,
+				[]string{"", "a"},
+				defaultColumns([]string{"", "a"}, ""),
+			)
+		},
+	)
+
+	t.Run("shows the raw line when only the time field is known",
 		func(t *testing.T) {
 			require.Equal(
 				t,
 				[]string{"_raw"},
-				defaultKeys([]string{"time"}, "time"),
+				defaultColumns([]string{"time"}, "time"),
 			)
 			require.Equal(
 				t,
 				[]string{"_raw"},
-				defaultKeys([]string{"_raw", "time"}, "time"),
+				defaultColumns([]string{"_raw", "time"}, "time"),
 			)
 		},
 	)

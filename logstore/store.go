@@ -25,17 +25,17 @@ type Options struct {
 // Store is the log database. It is safe for concurrent use, except that it
 // has one Writer at a time.
 //
-// Each key found in the logs gets a VARCHAR column with a generated name,
+// Each field found in the logs gets a VARCHAR column with a generated name,
 // k1, k2 and so on. DuckDB identifiers are case-insensitive and the table
-// already has id, ts, raw and vals, so a key such as "ID", "Level" next to
-// "level", or "raw" would collide with another column. Callers pass keys, and
+// already has id, ts, raw and vals, so a field such as "ID", "Level" next to
+// "level", or "raw" would collide with another column. Callers pass fields, and
 // only this package sees the column names.
 type Store struct {
 	db  *sql.DB
 	dir *privateDir
 
-	// mu guards columns, which maps each key to its column name. The Writer
-	// adds a key only after the ALTER TABLE that creates its column has
+	// mu guards columns, which maps each field to its column name. The Writer
+	// adds a field only after the ALTER TABLE that creates its column has
 	// committed, so a query never names a column that doesn't exist yet.
 	mu      sync.RWMutex
 	columns map[string]string

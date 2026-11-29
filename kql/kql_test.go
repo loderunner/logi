@@ -17,84 +17,88 @@ func TestParse(t *testing.T) {
 		input string
 		want  logstore.Filter
 	}{
-		{"bare", "level:error", logstore.Match{Key: "level", Value: "error"}},
+		{"bare", "level:error", logstore.Match{Field: "level", Value: "error"}},
 		{
-			"dotted key",
+			"dotted field",
 			"http.method:GET",
-			logstore.Match{Key: "http.method", Value: "GET"},
+			logstore.Match{Field: "http.method", Value: "GET"},
 		},
 		{
 			"case is kept",
 			"Level:ERROR",
-			logstore.Match{Key: "Level", Value: "ERROR"},
+			logstore.Match{Field: "Level", Value: "ERROR"},
 		},
 		{
 			"quoted value",
 			`msg:"hello world"`,
-			logstore.Match{Key: "msg", Value: "hello world"},
+			logstore.Match{Field: "msg", Value: "hello world"},
 		},
 		{
 			"quoted field",
-			`"my key":x`,
-			logstore.Match{Key: "my key", Value: "x"},
+			`"my field":x`,
+			logstore.Match{Field: "my field", Value: "x"},
 		},
 		{
 			"quoted field and value",
 			`"a b":"c d"`,
-			logstore.Match{Key: "a b", Value: "c d"},
+			logstore.Match{Field: "a b", Value: "c d"},
 		},
 		{
 			"quoted field with colon",
 			`"a:b":x`,
-			logstore.Match{Key: "a:b", Value: "x"},
+			logstore.Match{Field: "a:b", Value: "x"},
 		},
-		{"empty value", `level:""`, logstore.Match{Key: "level", Value: ""}},
+		{"empty value", `level:""`, logstore.Match{Field: "level", Value: ""}},
 		{
 			"colon in value",
 			"time:12:30",
-			logstore.Match{Key: "time", Value: "12:30"},
+			logstore.Match{Field: "time", Value: "12:30"},
 		},
 		{
 			"url value",
 			"url:http://x/y?a=b",
-			logstore.Match{Key: "url", Value: "http://x/y?a=b"},
+			logstore.Match{Field: "url", Value: "http://x/y?a=b"},
 		},
 		{
 			"operators are literal",
 			"q:a*(b)~<>=",
-			logstore.Match{Key: "q", Value: "a*(b)~<>="},
+			logstore.Match{Field: "q", Value: "a*(b)~<>="},
 		},
 		{
 			"quote inside bare value",
 			`msg:a"b`,
-			logstore.Match{Key: "msg", Value: `a"b`},
+			logstore.Match{Field: "msg", Value: `a"b`},
 		},
 		{
 			"escaped quote",
 			`msg:"say \"hi\""`,
-			logstore.Match{Key: "msg", Value: `say "hi"`},
+			logstore.Match{Field: "msg", Value: `say "hi"`},
 		},
 		{
 			"escaped backslash",
 			`path:"C:\\tmp"`,
-			logstore.Match{Key: "path", Value: `C:\tmp`},
+			logstore.Match{Field: "path", Value: `C:\tmp`},
 		},
-		{"both escapes", `m:"\\\""`, logstore.Match{Key: "m", Value: `\"`}},
+		{"both escapes", `m:"\\\""`, logstore.Match{Field: "m", Value: `\"`}},
 		{
 			"backslash in bare value",
 			`path:C:\tmp`,
-			logstore.Match{Key: "path", Value: `C:\tmp`},
+			logstore.Match{Field: "path", Value: `C:\tmp`},
 		},
 		{
 			"surrounding whitespace",
 			" \t level:error \n",
-			logstore.Match{Key: "level", Value: "error"},
+			logstore.Match{Field: "level", Value: "error"},
 		},
-		{"non-ASCII", "msg:héllo", logstore.Match{Key: "msg", Value: "héllo"}},
 		{
-			"non-ASCII key",
+			"non-ASCII",
+			"msg:héllo",
+			logstore.Match{Field: "msg", Value: "héllo"},
+		},
+		{
+			"non-ASCII field",
 			`"clé":日本語`,
-			logstore.Match{Key: "clé", Value: "日本語"},
+			logstore.Match{Field: "clé", Value: "日本語"},
 		},
 		{"empty", "", nil},
 		{"whitespace only", " \t\n ", nil},
@@ -147,7 +151,7 @@ func TestParseError(t *testing.T) {
 
 func FuzzParse(f *testing.F) {
 	for _, s := range []string{
-		"", " ", "level:error", "http.method:GET", `"my key":x`, `msg:"a b"`,
+		"", " ", "level:error", "http.method:GET", `"my field":x`, `msg:"a b"`,
 		`level:""`, "time:12:30", "url:http://x/y?a=b", `m:"\\\""`,
 		"level", "level:", ":error", "level : error", `"lev`, `msg:"a\x"`,
 		"a:1 b:2", `level:"x"y`, `msg:"a\`, "héllo:wörld",
@@ -175,6 +179,6 @@ func FuzzParse(f *testing.F) {
 
 		got, err := kql.Parse(`f:"` + escaped + `"`)
 		require.NoError(t, err)
-		require.Equal(t, logstore.Match{Key: "f", Value: v}, got)
+		require.Equal(t, logstore.Match{Field: "f", Value: v}, got)
 	})
 }

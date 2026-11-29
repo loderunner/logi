@@ -177,13 +177,13 @@ func TestStamper(t *testing.T) {
 			)
 			require.True(t, detected)
 			require.True(t, day(1).Equal(ts))
-			require.Equal(t, "time", s.key)
+			require.Equal(t, "time", s.field)
 
 			ts, detected = s.stamp(map[string]string{"time": rfc(2)})
 			require.False(
 				t,
 				detected,
-				"only the line that fixes the key reports it",
+				"only the line that fixes the field reports it",
 			)
 			require.True(t, day(2).Equal(ts))
 		},
@@ -200,8 +200,8 @@ func TestStamper(t *testing.T) {
 			}
 
 			for _, want := range []struct {
-				key string
-				sec int
+				field string
+				sec   int
 			}{
 				{"time", 1}, {"ts", 2}, {"timestamp", 3}, {"@timestamp", 4},
 			} {
@@ -209,20 +209,20 @@ func TestStamper(t *testing.T) {
 
 				ts, detected := s.stamp(fields)
 				require.True(t, detected)
-				require.Equal(t, want.key, s.key)
+				require.Equal(t, want.field, s.field)
 				require.True(t, day(want.sec).Equal(ts))
 
-				delete(fields, want.key)
+				delete(fields, want.field)
 			}
 		},
 	)
 
-	t.Run("matches keys without regard to case", func(t *testing.T) {
+	t.Run("matches fields without regard to case", func(t *testing.T) {
 		var s stamper
 
 		ts, detected := s.stamp(map[string]string{"TimeStamp": rfc(1)})
 		require.True(t, detected)
-		require.Equal(t, "TimeStamp", s.key)
+		require.Equal(t, "TimeStamp", s.field)
 		require.True(t, day(1).Equal(ts))
 	})
 
@@ -237,13 +237,13 @@ func TestStamper(t *testing.T) {
 				"time": rfc(3),
 				"tIme": rfc(4),
 			})
-			require.Equal(t, "time", s.key)
+			require.Equal(t, "time", s.field)
 			require.True(t, day(3).Equal(ts))
 		}
 	})
 
 	t.Run(
-		"takes the smallest key when none is an exact match",
+		"takes the smallest field when none is an exact match",
 		func(t *testing.T) {
 			for range 50 {
 				var s stamper
@@ -253,7 +253,7 @@ func TestStamper(t *testing.T) {
 					"Time": rfc(2),
 					"TIME": rfc(3),
 				})
-				require.Equal(t, "TIME", s.key)
+				require.Equal(t, "TIME", s.field)
 				require.True(t, day(3).Equal(ts))
 			}
 		},
@@ -269,12 +269,12 @@ func TestStamper(t *testing.T) {
 				"ts":   rfc(5),
 			})
 			require.True(t, detected)
-			require.Equal(t, "ts", s.key)
+			require.Equal(t, "ts", s.field)
 			require.True(t, day(5).Equal(ts))
 		},
 	)
 
-	t.Run("locks the key once", func(t *testing.T) {
+	t.Run("locks the field once", func(t *testing.T) {
 		var s stamper
 
 		_, detected := s.stamp(map[string]string{"ts": rfc(1)})
@@ -289,7 +289,7 @@ func TestStamper(t *testing.T) {
 		ts, detected = s.stamp(map[string]string{"time": rfc(9)})
 		require.False(t, detected)
 		require.True(t, day(2).Equal(ts))
-		require.Equal(t, "ts", s.key)
+		require.Equal(t, "ts", s.field)
 	})
 
 	t.Run("a value that doesn't parse doesn't lock", func(t *testing.T) {
@@ -298,12 +298,12 @@ func TestStamper(t *testing.T) {
 
 			ts, detected := s.stamp(map[string]string{"time": "soon"})
 			require.False(t, detected)
-			require.Empty(t, s.key)
+			require.Empty(t, s.field)
 			require.True(t, time.Now().UTC().Equal(ts), "arrival time")
 
 			_, detected = s.stamp(map[string]string{"time": rfc(1)})
 			require.True(t, detected)
-			require.Equal(t, "time", s.key)
+			require.Equal(t, "time", s.field)
 		})
 	})
 
@@ -332,13 +332,13 @@ func TestStamper(t *testing.T) {
 	})
 
 	t.Run("a named field ignores the other candidates", func(t *testing.T) {
-		s := stamper{field: "ts"}
+		s := stamper{named: "ts"}
 
 		ts, detected := s.stamp(
 			map[string]string{"time": rfc(1), "ts": rfc(2)},
 		)
 		require.True(t, detected)
-		require.Equal(t, "ts", s.key)
+		require.Equal(t, "ts", s.field)
 		require.True(t, day(2).Equal(ts))
 
 		// "time" doesn't take over, even when "ts" is gone.
@@ -351,11 +351,11 @@ func TestStamper(t *testing.T) {
 		"a named field has no fallback to the candidates",
 		func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s := stamper{field: "created"}
+				s := stamper{named: "created"}
 
 				ts, detected := s.stamp(map[string]string{"time": rfc(1)})
 				require.False(t, detected)
-				require.Empty(t, s.key)
+				require.Empty(t, s.field)
 				require.True(t, time.Now().UTC().Equal(ts), "arrival time")
 			})
 		},
@@ -363,31 +363,31 @@ func TestStamper(t *testing.T) {
 
 	t.Run("a named field matches case-sensitively", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			s := stamper{field: "Time"}
+			s := stamper{named: "Time"}
 
-			for _, key := range []string{"time", "TIME"} {
-				ts, detected := s.stamp(map[string]string{key: rfc(1)})
-				require.False(t, detected, key)
-				require.Empty(t, s.key, key)
+			for _, field := range []string{"time", "TIME"} {
+				ts, detected := s.stamp(map[string]string{field: rfc(1)})
+				require.False(t, detected, field)
+				require.Empty(t, s.field, field)
 				require.True(t, time.Now().UTC().Equal(ts), "arrival time")
 			}
 
 			ts, detected := s.stamp(map[string]string{"Time": rfc(2)})
 			require.True(t, detected)
-			require.Equal(t, "Time", s.key)
+			require.Equal(t, "Time", s.field)
 			require.True(t, day(2).Equal(ts))
 		})
 	})
 
-	t.Run("a named field can be a dotted key", func(t *testing.T) {
-		s := stamper{field: "log.time"}
+	t.Run("a named field can be a dotted one", func(t *testing.T) {
+		s := stamper{named: "log.time"}
 
 		ts, detected := s.stamp(map[string]string{
 			"time":     rfc(1),
 			"log.time": rfc(2),
 		})
 		require.True(t, detected)
-		require.Equal(t, "log.time", s.key)
+		require.Equal(t, "log.time", s.field)
 		require.True(t, day(2).Equal(ts))
 	})
 
@@ -395,17 +395,17 @@ func TestStamper(t *testing.T) {
 		"a named field locks on the first value that parses",
 		func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s := stamper{field: "when"}
+				s := stamper{named: "when"}
 
 				_, detected := s.stamp(map[string]string{"when": "soon"})
 				require.False(t, detected)
-				require.Empty(t, s.key)
+				require.Empty(t, s.field)
 
 				// This is the row that tells the caller to restamp the rows
 				// before it.
 				ts, detected := s.stamp(map[string]string{"when": rfc(3)})
 				require.True(t, detected)
-				require.Equal(t, "when", s.key)
+				require.Equal(t, "when", s.field)
 				require.True(t, day(3).Equal(ts))
 
 				// Then a row without it takes the previous ts.

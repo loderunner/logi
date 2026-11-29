@@ -52,28 +52,28 @@ the same ingest path for both:
   temp directory, which logi removes on exit. On startup, logi removes temp
   directories left behind by crashed runs. There is no database file.
 - Schema: `logs(id BIGINT, ts BIGINT, raw VARCHAR, vals VARCHAR, <one
-  VARCHAR column per key>)`.
+  VARCHAR column per field>)`.
   - `ts` is Unix nanoseconds.
   - `raw` is the original line.
-  - `vals` is all values joined with spaces, for free-text search. Keys are
-    never searched, except inside an array, which `vals` has as compact JSON
-    text. A string contributes its words only: every run of spaces and
-    unprintable characters, such as tabs and newlines, is one space, and
-    punctuation stays. A number or boolean contributes its literal text.
-  - When a key first appears, logi adds its column with `ALTER TABLE`.
-  - Key columns have generated names (`k1`, `k2`, …), and `logstore` keeps
-    the key-to-column map. DuckDB identifiers are case-insensitive, and `id`,
-    `ts`, `raw` and `vals` are taken, so keys such as `ID`, `raw`, or `Level`
-    next to `level` would collide. Callers pass keys. Only `logstore` sees
-    column names. A key becomes visible to queries after its `ALTER TABLE`
+  - `vals` is all values joined with spaces, for free-text search. Field
+    names are never searched, except inside an array, which `vals` has as
+    compact JSON text. A string contributes its words only: every run of
+    spaces and unprintable characters, such as tabs and newlines, is one
+    space, and punctuation stays. A number or boolean contributes its literal text.
+  - When a field first appears, logi adds its column with `ALTER TABLE`.
+  - Field columns have generated names (`k1`, `k2`, …), and `logstore` keeps
+    the field-to-column map. DuckDB identifiers are case-insensitive, and `id`,
+    `ts`, `raw` and `vals` are taken, so fields such as `ID`, `raw`, or `Level`
+    next to `level` would collide. Callers pass fields. Only `logstore` sees
+    column names. A field becomes visible to queries after its `ALTER TABLE`
     commits.
   - Value text: a string is its decoded text, and a number or boolean is its
     literal text. A `null` and an empty object have no value, so they have no
-    column. An array is compact JSON text. With duplicate keys, the last one
+    column. An array is compact JSON text. With duplicate names, the last one
     wins.
   - A VARCHAR that isn't valid UTF-8 would silently become `NULL`, so
     `logstore` replaces invalid bytes with U+FFFD.
-- Every key column is `VARCHAR`, so a key can't change type between lines.
+- Every field column is `VARCHAR`, so a field can't change type between lines.
   Numeric comparisons compile to `TRY_CAST(col AS DOUBLE)`, which the
   benchmark measured as fast as typed columns. An exact match compiles to
   `COALESCE(col, '') = ?`, which a later benchmark measured as fast as
@@ -100,28 +100,28 @@ the same ingest path for both:
   call `Read` in a loop.
 - Each line is parsed with `jsontext.Decoder`, with `AllowInvalidUTF8(true)`
   and `AllowDuplicateNames(true)`, because real logs break both rules.
-- Nested objects flatten to dotted keys (`http.status`). Arrays are kept as
+- Nested objects flatten to dotted fields (`http.status`). Arrays are kept as
   JSON text.
-- A line that isn't JSON becomes a row with a single `_raw` key. So does a
+- A line that isn't JSON becomes a row with a single `_raw` field. So does a
   JSON value that isn't an object, and an object followed by anything but
   whitespace. Such a line never has partial fields, and its `vals` is the
   line.
 - Timestamps:
   - The time field is detected among `time`, `ts`, `timestamp` and
-    `@timestamp`, in that priority. A line's keys match without regard to
-    case. An exact-case match wins, and among keys that differ only in case,
+    `@timestamp`, in that priority. A line's fields match without regard to
+    case. An exact-case match wins, and among fields that differ only in case,
     the smallest one wins, so that the result doesn't depend on map
-    iteration. A dotted key such as `log.time` doesn't match.
+    iteration. A dotted field such as `log.time` doesn't match.
   - `--time-field` (`LOGI_TIME_FIELD`, or `time-field` in the config file)
-    names the key instead. It is the exact key as flattened, so it is
+    names the field instead. It is the exact field as flattened, so it is
     case-sensitive and may be dotted, such as `log.time`. The candidates
-    above aren't tried: a line without that key, or with a value that doesn't
+    above aren't tried: a line without that field, or with a value that doesn't
     parse, has no time field, whatever else it has.
-  - Detection locks once. The first line with a candidate key whose value
-    parses fixes that exact key as the time field for the rest of the run.
-    After that only that key is read, and the other candidates are ignored. A
+  - Detection locks once. The first line with a candidate field whose value
+    parses fixes that exact field as the time field for the rest of the run.
+    After that only that field is read, and the other candidates are ignored. A
     candidate whose value doesn't parse doesn't lock. The same holds for the
-    key that `--time-field` names.
+    field that `--time-field` names.
   - Formats are RFC 3339 with any fractional precision, and numeric epochs,
     as a JSON number or a numeric string, integer or fractional. The unit of
     an epoch is guessed from its magnitude: under 1e11 is seconds, under 1e14
@@ -149,12 +149,12 @@ the same ingest path for both:
   lines on a
   channel.
 - **Ingest goroutine.** The only writer. It parses lines, adds columns for
-  new keys, and appends rows with the DuckDB Appender. It flushes every 10k
+  new fields, and appends rows with the DuckDB Appender. It flushes every 10k
   rows or 100ms, whichever comes first. After each flush it sends
-  `Ingested{rows, newKeys, timeKey}` to the bubbletea program.
+  `Ingested{rows, newFields, timeField}` to the bubbletea program.
   - When the time field is detected after the first row, it flushes and runs
     the one-time `UPDATE` that restamps the earlier rows.
-  - The Appender's column set is fixed, so on new keys it flushes, closes
+  - The Appender's column set is fixed, so on new fields it flushes, closes
     the Appender, runs `ALTER TABLE`, and reopens it.
 - **bubbletea loop.** Never blocks on the database. Each query (table
   window, histogram, counts) runs as a `tea.Cmd` on its own connection from
@@ -162,8 +162,8 @@ the same ingest path for both:
   through its context, and late results are dropped by generation number.
   Each pane runs the queries for what it shows, and the root model routes
   their results back to it. The histogram is refreshed at most twice per second while ingest runs.
-- The table only queries the rows on screen, with keyset pagination on
-  `(ts, id)`.
+- The table only queries the rows on screen, with keyset pagination on the
+  cursor `(ts, id)`.
 
 ### Filter language (KQL subset)
 
@@ -183,18 +183,18 @@ the same ingest path for both:
 - `kql` parses the text straight into a `logstore.Filter`, a tree of
   immutable values, with no separate AST. `logstore` renders the filter as a
   `WHERE` fragment with bound parameters and quoted generated column names, on
-  every query, so a key that appears later starts matching. Only `logstore`
+  every query, so a field that appears later starts matching. Only `logstore`
   writes SQL or sees column names.
 - Grammar decisions:
   - A value is bare, up to whitespace, or double-quoted with `\"` and `\\`
     escapes. A field name can be quoted too.
-  - The field is the exact, case-sensitive flattened key, which may be dotted,
+  - The field is the exact, case-sensitive flattened name, which may be dotted,
     such as `http.method`.
   - There are no spaces around `:`.
-  - A row with no value for a key counts as `""`, as the table shows it, so
-    `field:""` matches rows where the key is missing, `null` or an empty
+  - A row with no value for a field counts as `""`, as the table shows it, so
+    `field:""` matches rows where the field is missing, `null` or an empty
     string.
-  - A key not seen yet matches nothing, until it appears.
+  - A field not seen yet matches nothing, until it appears.
   - An empty filter shows every row.
   - On a parse error, the last good filter stays applied.
   - A new filter keeps the view anchored on its `(ts, id)`. When fewer matches
@@ -221,20 +221,20 @@ the same ingest path for both:
     to the newest row again resumes following.
   - A line that arrives late with an old time can appear below the top row,
     but the top row never moves.
-- **Default columns.** Every known key except `_raw` and the time field. The
-  timestamp comes first, then a level-like key and a message-like key when
-  detected, then every other key in the order it first appeared. When `_raw`
-  is the only known key, or the time field is the only key, it's the only
+- **Default columns.** Every known field except `_raw` and the time field. The
+  timestamp comes first, then a level-like field and a message-like field when
+  detected, then every other field in the order it first appeared. When `_raw`
+  is the only known field, or the time field is the only field, it's the only
   column after the timestamp.
-  - The time field's text is still a stored key, with a column like any other
-    key. Only the default layout hides it, because it repeats the timestamp.
+  - The time field's text is still a stored field, with a column like any other
+    field. Only the default layout hides it, because it repeats the timestamp.
     The picker can show it later.
-  - Keys match without regard to case, in priority order. Level: `level`,
+  - Fields match without regard to case, in priority order. Level: `level`,
     `lvl`, `severity`, `loglevel`, `log_level`, `levelname`. Message: `msg`,
     `message`, `text`, `log`, `event`.
-  - `_raw` isn't a column next to other keys. When every shown key is empty
+  - `_raw` isn't a column next to other fields. When every shown field is empty
     for a row, the row shows its raw line across those columns. That covers
-    non-JSON lines and JSON lines without any shown key.
+    non-JSON lines and JSON lines without any shown field.
 - **Column widths.** The timestamp is fixed. Another column except the last
   is as wide as the widest value it has shown, capped at a quarter of the
   pane, so streaming `info` and `error` rows don't make the message column
@@ -261,27 +261,27 @@ the same ingest path for both:
   cyan and `null` gray. Long lines wrap. `↑`/`↓` and PgUp/PgDn scroll it. Esc
   closes it.
 - **Column picker**
-  - `c` opens it, with type-to-narrow search over all known keys except
+  - `c` opens it, with type-to-narrow search over all known fields except
     `_raw`. Space toggles an entry. The timestamp isn't an entry, because it
     can't be hidden.
-  - The first entry is "All keys". It's checked by default, and so is every
-    key: the table shows the default columns, and a new key becomes a column
+  - The first entry is "All fields". It's checked by default, and so is every
+    field: the table shows the default columns, and a new field becomes a column
     when it appears.
-  - Unchecking a key unchecks "All keys". The layout becomes the list of
-    checked keys, and a new key stays hidden.
-  - Checking every key by hand doesn't check "All keys" again, so new keys
-    stay hidden. Only checking "All keys" brings back the default columns.
-  - Unchecking "All keys" unchecks every key, which leaves an empty list.
-    Checking keys then adds them in that order.
+  - Unchecking a field unchecks "All fields". The layout becomes the list of
+    checked fields, and a new field stays hidden.
+  - Checking every field by hand doesn't check "All fields" again, so new fields
+    stay hidden. Only checking "All fields" brings back the default columns.
+  - Unchecking "All fields" unchecks every field, which leaves an empty list.
+    Checking fields then adds them in that order.
   - With a list, columns appear in the order added, with no reordering.
-  - Ctrl+X checks "All keys", which resets to the default columns.
+  - Ctrl+X checks "All fields", which resets to the default columns.
   - The layout is saved in the `columns` key of the config file:
-    - "All keys": `columns` isn't set.
-    - A list: `columns` is the shown keys in order, such as
-      `["http.status", "http.method"]`. A saved key that hasn't appeared yet
+    - "All fields": `columns` isn't set.
+    - A list: `columns` is the shown fields in order, such as
+      `["http.status", "http.method"]`. A saved field that hasn't appeared yet
       stays hidden until it does.
-    - No keys: `columns` is `[]`. Every row shows its raw line after the
-      timestamp, as a row does when every shown key is empty.
+    - No fields: `columns` is `[]`. Every row shows its raw line after the
+      timestamp, as a row does when every shown field is empty.
 - **Histogram**
   - Counts the rows matching the filter. Bucket size comes from the visible
     span and the terminal width.
@@ -407,7 +407,7 @@ one feature.
 | # | You run | You see | Built |
 |---|---|---|---|
 | E1 | `logi -f /tmp/app.log`, `kubectl logs -f … \| logi`, and `go run ./cmd/genlogs >> /tmp/app.log` in another shell | Raw lines in a one-column table, newest at the top, filling while loading. Appended lines arrive. Status bar: rows, rows/s, % loaded or `EOF`, and `following` or `paused`. `q` quits. | Module setup, reader and ingest goroutines, in-memory DuckDB with a fixed memory limit and private temp directory (stale ones cleaned up), Appender batching, `Ingested` messages, bubbletea v2 table querying only the rows on screen, arrival-order `ts`. |
-| E2 | `logi /tmp/app.log` | Real columns: every key, level and message first. Lines that aren't JSON show their raw line across the row. | `jsontext` flattening, a `VARCHAR` column added per new key, `vals` column, detection of level and message keys, a width cap floor for the message column. |
+| E2 | `logi /tmp/app.log` | Real columns: every field, level and message first. Lines that aren't JSON show their raw line across the row. | `jsontext` flattening, a `VARCHAR` column added per new field, `vals` column, detection of level and message fields, a width cap floor for the message column. |
 | E3 | `logi /tmp/app.log` | Rows sorted by their own timestamps, newest on top. Late lines don't move a scrolled view. | Timestamp detection and parsing, `ts` from the line with arrival time as fallback, keyset scrolling on `(ts, id)`, follow while at the top. |
 | E4 | `LOGI_TIME_FIELD=time logi --memory-limit 512MB /tmp/app.log` and `logi --help` | Flags, environment and config files all take effect, in precedence order. | `config/` with viper and pflag, `--config`, `--time-field`, `--memory-limit`. |
 
@@ -428,10 +428,10 @@ one feature.
 | F11 | In the histogram, `←`/`→` move a cursor, and `+`/`-` zoom around it. | Window state: span and cursor. |
 | F12 | Zooming or panning narrows the table to the visible window. | Window combined with the filter (AND) in table queries. |
 | F13 | `=` jumps back to the live edge and follows. Panning away stops following. | Pinned and unpinned states, linked to table follow. |
-| F14 | `c` opens a column picker, with "All keys" and every key checked. Unchecking a key hides its column, and new keys then stay hidden. | `tui/picker`, "All keys" entry, list of known keys with type-to-narrow search. |
+| F14 | `c` opens a column picker, with "All fields" and every field checked. Unchecking a field hides its column, and new fields then stay hidden. | `tui/picker`, "All fields" entry, list of known fields with type-to-narrow search. |
 | F15 | Adding columns past the screen width makes the table scroll: `←`/`→` by one column, Home/End to the first or last. The timestamp stays put, and `‹`/`›` in the header show hidden columns. | Column offset with clamping, timestamp pinned first behind `│`, header markers, the next column cut off at the right edge, the 18-cell local timestamp, `↵` for newlines. |
-| F16 | Columns are remembered on the next run, including with another file. Keys missing from that file stay hidden until they appear. | `columns` written to and read from the config file: unset for "All keys", the shown keys for a list, `[]` for none. Writing a single key back to the selected config file. |
-| F17 | Ctrl+X in the picker restores the default columns. | Reset to "All keys", plus removing `columns` from the config file. |
+| F16 | Columns are remembered on the next run, including with another file. Fields missing from that file stay hidden until they appear. | `columns` written to and read from the config file: unset for "All fields", the shown fields for a list, `[]` for none. Writing a single key back to the selected config file. |
+| F17 | Ctrl+X in the picker restores the default columns. | Reset to "All fields", plus removing `columns` from the config file. |
 | F18 | Enter on the table header flips newest at the top or the bottom, with `▼`/`▲` on the timestamp header, and it's remembered. | Order toggle, follow at either end, persisted. |
 | F19 | Ctrl+G, Ctrl+F and Ctrl+T hide and show the panes, and it's remembered. `/` brings the filter back. | Pane visibility in the config file, layout reflow, Ctrl+F removed from the text input's key map. |
 | F20 | `logi --hide-histogram /tmp/app.log` and `LOGI_HIDE_LOG=1 logi …`. | `--hide-*` flags and environment variables, through config precedence. |

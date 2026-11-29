@@ -30,7 +30,7 @@ type options struct {
 }
 
 // The info types and entry are the shape of one JSON log line. Their json tags
-// are the keys.
+// are the field names.
 type httpInfo struct {
 	Method    string  `json:"method"`
 	Path      string  `json:"path"`
@@ -223,7 +223,7 @@ func stream(ctx context.Context, w io.Writer, opts options) error {
 }
 
 // makeEntry returns the entry for a line at t. Each optional group of fields
-// appears with its own probability, so that some keys are on only some lines.
+// appears with its own probability, so that some fields are on only some lines.
 func makeEntry(r *rand.Rand, t time.Time, stack string) entry {
 	ts := t
 	if r.IntN(50) == 0 {

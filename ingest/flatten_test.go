@@ -23,7 +23,7 @@ func TestFlatten(t *testing.T) {
 			},
 		},
 		{
-			name:     "nested objects become dotted keys",
+			name:     "nested objects become dotted fields",
 			line:     `{"http":{"status":200,"req":{"path":"/a"}},"ok":true}`,
 			wantVals: "200 /a true",
 			wantFields: map[string]string{
@@ -33,7 +33,7 @@ func TestFlatten(t *testing.T) {
 			},
 		},
 		{
-			name:       "keys after a nested object keep the outer prefix",
+			name:       "fields after a nested object keep the outer prefix",
 			line:       `{"a":{"b":"1"},"c":"2"}`,
 			wantVals:   "1 2",
 			wantFields: map[string]string{"a.b": "1", "c": "2"},
@@ -99,7 +99,7 @@ func TestFlatten(t *testing.T) {
 			wantFields: map[string]string{"m": "a\"b\\c\ndé😀"},
 		},
 		{
-			name:       "escaped keys are decoded",
+			name:       "escaped names are decoded",
 			line:       `{"a\tb":"x"}`,
 			wantVals:   "x",
 			wantFields: map[string]string{"a\tb": "x"},
@@ -111,7 +111,7 @@ func TestFlatten(t *testing.T) {
 			wantFields: map[string]string{"m": "a�b"},
 		},
 		{
-			name:       "the last of duplicate keys wins",
+			name:       "the last of duplicate names wins",
 			line:       `{"a":"1","b":"x","a":"2"}`,
 			wantVals:   "1 x 2",
 			wantFields: map[string]string{"a": "2", "b": "x"},

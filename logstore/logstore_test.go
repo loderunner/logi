@@ -21,14 +21,14 @@ func at(n int64) time.Time {
 	return time.Unix(0, n).UTC()
 }
 
-// newest returns the newest limit rows, with a value for each of keys.
+// newest returns the newest limit rows, with a value for each of fields.
 func newest(
 	ctx context.Context,
 	store *Store,
 	limit int,
-	keys []string,
+	fields []string,
 ) ([]Row, error) {
-	page, err := store.Page(ctx, PageQuery{Limit: limit, Keys: keys})
+	page, err := store.Page(ctx, PageQuery{Limit: limit, Fields: fields})
 
 	return page.Rows, err
 }
@@ -237,9 +237,9 @@ func TestWriter(t *testing.T) {
 			require.NoError(t, err)
 			require.Empty(t, rows)
 
-			keys, err := w.Flush()
+			fields, err := w.Flush()
 			require.NoError(t, err)
-			require.Equal(t, []string{"_raw"}, keys)
+			require.Equal(t, []string{"_raw"}, fields)
 
 			rows, err = newest(ctx, store, 10, []string{"_raw"})
 			require.NoError(t, err)
@@ -264,9 +264,9 @@ func TestWriter(t *testing.T) {
 					require.NoError(t, err)
 				}
 
-				keys, err := w.Flush()
+				fields, err := w.Flush()
 				require.NoError(t, err)
-				require.Empty(t, keys)
+				require.Empty(t, fields)
 
 				rows, err := newest(ctx, store, 3, nil)
 				require.NoError(t, err)
@@ -295,59 +295,62 @@ func newTestStore(t *testing.T) (*Store, *Writer) {
 }
 
 func TestColumns(t *testing.T) {
-	t.Run("a new key adds a column and keeps earlier rows", func(t *testing.T) {
-		store, w := newTestStore(t)
+	t.Run(
+		"a new field adds a column and keeps earlier rows",
+		func(t *testing.T) {
+			store, w := newTestStore(t)
 
-		err := w.Append(1, at(10), "r1", "x", map[string]string{"a": "x"})
-		require.NoError(t, err)
+			err := w.Append(1, at(10), "r1", "x", map[string]string{"a": "x"})
+			require.NoError(t, err)
 
-		// The new key forces the Appender to close and reopen, which must
-		// store the row it holds.
-		err = w.Append(
-			2,
-			at(20),
-			"r2",
-			"y z",
-			map[string]string{"a": "y", "b": "z"},
-		)
-		require.NoError(t, err)
+			// The new field forces the Appender to close and reopen, which must
+			// store the row it holds.
+			err = w.Append(
+				2,
+				at(20),
+				"r2",
+				"y z",
+				map[string]string{"a": "y", "b": "z"},
+			)
+			require.NoError(t, err)
 
-		keys, err := w.Flush()
-		require.NoError(t, err)
-		require.Equal(t, []string{"a", "b"}, keys)
+			fields, err := w.Flush()
+			require.NoError(t, err)
+			require.Equal(t, []string{"a", "b"}, fields)
 
-		rows, err := newest(t.Context(), store, 10, []string{"a", "b"})
-		require.NoError(t, err)
-		require.Equal(t, []Row{
-			{ID: 2, TS: at(20), Raw: "r2", Values: []string{"y", "z"}},
-			{ID: 1, TS: at(10), Raw: "r1", Values: []string{"x", ""}},
-		}, rows)
-	})
+			rows, err := newest(t.Context(), store, 10, []string{"a", "b"})
+			require.NoError(t, err)
+			require.Equal(t, []Row{
+				{ID: 2, TS: at(20), Raw: "r2", Values: []string{"y", "z"}},
+				{ID: 1, TS: at(10), Raw: "r1", Values: []string{"x", ""}},
+			}, rows)
+		},
+	)
 
-	t.Run("Flush reports each key once", func(t *testing.T) {
+	t.Run("Flush reports each field once", func(t *testing.T) {
 		_, w := newTestStore(t)
 
 		err := w.Append(1, at(1), "", "", map[string]string{"b": "1", "a": "1"})
 		require.NoError(t, err)
 
-		keys, err := w.Flush()
+		fields, err := w.Flush()
 		require.NoError(t, err)
-		require.Equal(t, []string{"a", "b"}, keys, "sorted within one row")
+		require.Equal(t, []string{"a", "b"}, fields, "sorted within one row")
 
 		err = w.Append(2, at(2), "", "", map[string]string{"a": "1", "c": "1"})
 		require.NoError(t, err)
 
-		keys, err = w.Flush()
+		fields, err = w.Flush()
 		require.NoError(t, err)
-		require.Equal(t, []string{"c"}, keys)
+		require.Equal(t, []string{"c"}, fields)
 
-		keys, err = w.Flush()
+		fields, err = w.Flush()
 		require.NoError(t, err)
-		require.Empty(t, keys)
+		require.Empty(t, fields)
 	})
 
-	t.Run("Flush keeps keys added by an earlier flush", func(t *testing.T) {
-		// Adding a column flushes on its own. The keys must still reach the
+	t.Run("Flush keeps fields added by an earlier flush", func(t *testing.T) {
+		// Adding a column flushes on its own. The fields must still reach the
 		// caller's next Flush.
 		_, w := newTestStore(t)
 
@@ -357,12 +360,12 @@ func TestColumns(t *testing.T) {
 		err = w.Append(2, at(2), "", "", map[string]string{"b": "1"})
 		require.NoError(t, err)
 
-		keys, err := w.Flush()
+		fields, err := w.Flush()
 		require.NoError(t, err)
-		require.Equal(t, []string{"a", "b"}, keys)
+		require.Equal(t, []string{"a", "b"}, fields)
 	})
 
-	t.Run("keys that differ by case or match fixed columns are distinct",
+	t.Run("fields that differ by case or match fixed columns are distinct",
 		func(t *testing.T) {
 			store, w := newTestStore(t)
 
@@ -382,9 +385,9 @@ func TestColumns(t *testing.T) {
 			_, err = w.Flush()
 			require.NoError(t, err)
 
-			keys := []string{"Level", "level", "id", "ID", "raw", "ts", "vals"}
+			names := []string{"Level", "level", "id", "ID", "raw", "ts", "vals"}
 
-			rows, err := newest(t.Context(), store, 1, keys)
+			rows, err := newest(t.Context(), store, 1, names)
 			require.NoError(t, err)
 			require.Equal(t, []Row{
 				{
@@ -429,7 +432,7 @@ func TestColumns(t *testing.T) {
 		require.Equal(t, "needle in a haystack", vals)
 	})
 
-	t.Run("an unknown key has empty values", func(t *testing.T) {
+	t.Run("an unknown field has empty values", func(t *testing.T) {
 		store, w := newTestStore(t)
 
 		err := w.Append(1, at(1), "r", "", map[string]string{"a": "1"})
@@ -491,7 +494,7 @@ func TestColumns(t *testing.T) {
 		require.Equal(t, []string{value}, rows[0].Values)
 	})
 
-	t.Run("queries run while keys are added", func(t *testing.T) {
+	t.Run("queries run while fields are added", func(t *testing.T) {
 		store, w := newTestStore(t)
 
 		var (
@@ -512,46 +515,46 @@ func TestColumns(t *testing.T) {
 				default:
 				}
 
-				var keys []string
+				var fields []string
 
 				p := known.Load()
 				if p != nil {
-					keys = *p
+					fields = *p
 				}
 
-				_, err := newest(t.Context(), store, 5, keys)
+				_, err := newest(t.Context(), store, 5, fields)
 				assert.NoError(t, err)
 			}
 		}()
 
-		var keys []string
+		var fields []string
 
 		for i := range 50 {
-			key := "key" + strconv.Itoa(i)
+			field := "field" + strconv.Itoa(i)
 
 			err := w.Append(
 				int64(i),
 				at(int64(i)),
 				"r",
 				"",
-				map[string]string{key: "v"},
+				map[string]string{field: "v"},
 			)
 			require.NoError(t, err)
 
 			added, err := w.Flush()
 			require.NoError(t, err)
 
-			keys = append(keys, added...)
+			fields = append(fields, added...)
 
 			// The reader must not share the slice that keeps growing.
-			published := slices.Clone(keys)
+			published := slices.Clone(fields)
 			known.Store(&published)
 		}
 
 		close(done)
 		queried.Wait()
 
-		rows, err := newest(t.Context(), store, 1, keys)
+		rows, err := newest(t.Context(), store, 1, fields)
 		require.NoError(t, err)
 		require.Equal(t, "v", rows[0].Values[49])
 	})
@@ -633,7 +636,7 @@ func TestTimestamps(t *testing.T) {
 	})
 
 	t.Run("Restamp", func(t *testing.T) {
-		// appendRows appends rows 1 to n, at 10ns apart, with the key "k".
+		// appendRows appends rows 1 to n, at 10ns apart, with the field "k".
 		appendRows := func(t *testing.T, w *Writer, n int64) {
 			t.Helper()
 
@@ -705,16 +708,16 @@ func TestTimestamps(t *testing.T) {
 			}, rows)
 		})
 
-		t.Run("leaves the added keys for the next Flush", func(t *testing.T) {
+		t.Run("leaves the added fields for the next Flush", func(t *testing.T) {
 			_, w := newTestStore(t)
 			appendRows(t, w, 2)
 
 			err := w.Restamp(2, at(99))
 			require.NoError(t, err)
 
-			keys, err := w.Flush()
+			fields, err := w.Flush()
 			require.NoError(t, err)
-			require.Equal(t, []string{"k"}, keys)
+			require.Equal(t, []string{"k"}, fields)
 		})
 
 		t.Run("keeps the Writer usable", func(t *testing.T) {
@@ -724,7 +727,7 @@ func TestTimestamps(t *testing.T) {
 			err := w.Restamp(2, at(99))
 			require.NoError(t, err)
 
-			// A new key closes and reopens the Appender after the UPDATE.
+			// A new field closes and reopens the Appender after the UPDATE.
 			err = w.Append(3, at(100), "", "", map[string]string{"j": "w"})
 			require.NoError(t, err)
 
@@ -792,9 +795,9 @@ func rowIDs(rows []Row) []int64 {
 	return ids
 }
 
-// keyOf returns the key of the row stored by storeRows with the given id.
-func keyOf(id int64) *Key {
-	return &Key{TS: at(id * 10), ID: id}
+// cursorOf returns the cursor of the row stored by storeRows with the given id.
+func cursorOf(id int64) *Cursor {
+	return &Cursor{TS: at(id * 10), ID: id}
 }
 
 func TestPage(t *testing.T) {
@@ -826,21 +829,21 @@ func TestPage(t *testing.T) {
 
 		page, err := store.Page(
 			ctx,
-			PageQuery{Limit: 5, Keys: []string{"_raw"}},
+			PageQuery{Limit: 5, Fields: []string{"_raw"}},
 		)
 		require.NoError(t, err)
 		require.Nil(t, page.From)
 		require.Equal(t, idRange(20, 16), rowIDs(page.Rows))
 		require.Equal(t, []string{"r"}, page.Rows[0].Values)
-		require.Equal(t, *keyOf(20), page.Rows[0].Key())
+		require.Equal(t, cursorOf(20), page.Rows[0].Cursor())
 	})
 
 	t.Run("starts at From and keeps it without a move", func(t *testing.T) {
 		store, _ := twenty(t)
 
-		page, err := store.Page(ctx, PageQuery{From: keyOf(10), Limit: 5})
+		page, err := store.Page(ctx, PageQuery{From: cursorOf(10), Limit: 5})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(10), page.From)
+		require.Equal(t, cursorOf(10), page.From)
 		require.Equal(t, idRange(10, 6), rowIDs(page.Rows))
 	})
 
@@ -851,7 +854,7 @@ func TestPage(t *testing.T) {
 			storeRow(t, w, id, at(100))
 		}
 
-		from := &Key{TS: at(100), ID: 3}
+		from := &Cursor{TS: at(100), ID: 3}
 
 		page, err := store.Page(ctx, PageQuery{From: from, Limit: 2})
 		require.NoError(t, err)
@@ -859,7 +862,7 @@ func TestPage(t *testing.T) {
 
 		// Row 3 is newer than row 2, though they share a time.
 		page, err = store.Page(ctx, PageQuery{
-			From:  &Key{TS: at(100), ID: 2},
+			From:  &Cursor{TS: at(100), ID: 2},
 			Move:  -1,
 			Limit: 2,
 		})
@@ -868,17 +871,20 @@ func TestPage(t *testing.T) {
 
 		page, err = store.Page(ctx, PageQuery{From: from, Move: 1, Limit: 2})
 		require.NoError(t, err)
-		require.Equal(t, &Key{TS: at(100), ID: 2}, page.From)
+		require.Equal(t, &Cursor{TS: at(100), ID: 2}, page.From)
 		require.Equal(t, []int64{2, 1}, rowIDs(page.Rows))
 	})
 
-	t.Run("a page from a key leaves out newer rows added later",
+	t.Run("a page from a field leaves out newer rows added later",
 		func(t *testing.T) {
 			store, w := twenty(t)
 
 			storeRows(t, w, 21, 22)
 
-			page, err := store.Page(ctx, PageQuery{From: keyOf(20), Limit: 5})
+			page, err := store.Page(
+				ctx,
+				PageQuery{From: cursorOf(20), Limit: 5},
+			)
 			require.NoError(t, err)
 			require.Equal(t, idRange(20, 16), rowIDs(page.Rows))
 
@@ -894,9 +900,9 @@ func TestPage(t *testing.T) {
 		// Row 11 arrives after row 10 but is older than rows 4 and up.
 		storeRow(t, w, 11, at(35))
 
-		page, err := store.Page(ctx, PageQuery{From: keyOf(8), Limit: 6})
+		page, err := store.Page(ctx, PageQuery{From: cursorOf(8), Limit: 6})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(8), page.From)
+		require.Equal(t, cursorOf(8), page.From)
 		require.Equal(t, []int64{8, 7, 6, 5, 4, 11}, rowIDs(page.Rows))
 	})
 
@@ -906,20 +912,20 @@ func TestPage(t *testing.T) {
 
 			page, err := store.Page(ctx, PageQuery{Move: 3, Limit: 5})
 			require.NoError(t, err)
-			require.Equal(t, keyOf(17), page.From)
+			require.Equal(t, cursorOf(17), page.From)
 			require.Equal(t, idRange(17, 13), rowIDs(page.Rows))
 		})
 
-		t.Run("from a key", func(t *testing.T) {
+		t.Run("from a field", func(t *testing.T) {
 			store, _ := twenty(t)
 
 			page, err := store.Page(ctx, PageQuery{
-				From:  keyOf(15),
+				From:  cursorOf(15),
 				Move:  4,
 				Limit: 5,
 			})
 			require.NoError(t, err)
-			require.Equal(t, keyOf(11), page.From)
+			require.Equal(t, cursorOf(11), page.From)
 			require.Equal(t, idRange(11, 7), rowIDs(page.Rows))
 		})
 
@@ -928,29 +934,29 @@ func TestPage(t *testing.T) {
 
 			page, err := store.Page(ctx, PageQuery{Move: 100, Limit: 5})
 			require.NoError(t, err)
-			require.Equal(t, keyOf(5), page.From)
+			require.Equal(t, cursorOf(5), page.From)
 			require.Equal(t, idRange(5, 1), rowIDs(page.Rows))
 
-			// From a key, too.
+			// From a field, too.
 			page, err = store.Page(ctx, PageQuery{
-				From:  keyOf(10),
+				From:  cursorOf(10),
 				Move:  10,
 				Limit: 5,
 			})
 			require.NoError(t, err)
-			require.Equal(t, keyOf(5), page.From)
+			require.Equal(t, cursorOf(5), page.From)
 		})
 
 		t.Run("keeps From at the end", func(t *testing.T) {
 			store, _ := twenty(t)
 
 			page, err := store.Page(ctx, PageQuery{
-				From:  keyOf(5),
+				From:  cursorOf(5),
 				Move:  1,
 				Limit: 5,
 			})
 			require.NoError(t, err)
-			require.Equal(t, keyOf(5), page.From)
+			require.Equal(t, cursorOf(5), page.From)
 			require.Equal(t, idRange(5, 1), rowIDs(page.Rows))
 		})
 
@@ -978,17 +984,17 @@ func TestPage(t *testing.T) {
 			},
 		)
 
-		t.Run("partway returns the key it lands on", func(t *testing.T) {
+		t.Run("partway returns the field it lands on", func(t *testing.T) {
 			store, _ := twenty(t)
 
 			for move, want := range map[int]int64{-1: 11, -3: 13, -9: 19} {
 				page, err := store.Page(ctx, PageQuery{
-					From:  keyOf(10),
+					From:  cursorOf(10),
 					Move:  move,
 					Limit: 5,
 				})
 				require.NoError(t, err)
-				require.Equal(t, keyOf(want), page.From, "move %d", move)
+				require.Equal(t, cursorOf(want), page.From, "move %d", move)
 				require.Equal(t, idRange(want, want-4), rowIDs(page.Rows))
 			}
 		})
@@ -997,7 +1003,7 @@ func TestPage(t *testing.T) {
 			store, _ := twenty(t)
 
 			page, err := store.Page(ctx, PageQuery{
-				From:  keyOf(10),
+				From:  cursorOf(10),
 				Move:  -10,
 				Limit: 5,
 			})
@@ -1010,7 +1016,7 @@ func TestPage(t *testing.T) {
 			store, _ := twenty(t)
 
 			page, err := store.Page(ctx, PageQuery{
-				From:  keyOf(10),
+				From:  cursorOf(10),
 				Move:  -50,
 				Limit: 5,
 			})
@@ -1025,7 +1031,7 @@ func TestPage(t *testing.T) {
 
 		down, err := store.Page(ctx, PageQuery{Move: 5, Limit: 5})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(15), down.From)
+		require.Equal(t, cursorOf(15), down.From)
 		require.Equal(t, idRange(15, 11), rowIDs(down.Rows))
 
 		down, err = store.Page(
@@ -1040,7 +1046,7 @@ func TestPage(t *testing.T) {
 			PageQuery{From: down.From, Move: -5, Limit: 5},
 		)
 		require.NoError(t, err)
-		require.Equal(t, keyOf(15), up.From)
+		require.Equal(t, cursorOf(15), up.From)
 
 		up, err = store.Page(ctx, PageQuery{From: up.From, Move: -5, Limit: 5})
 		require.NoError(t, err)
