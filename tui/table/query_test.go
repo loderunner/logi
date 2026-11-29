@@ -427,6 +427,14 @@ func TestKeys(t *testing.T) {
 			"down":   {press(tea.KeyDown), 1},
 			"pgup":   {press(tea.KeyPgUp), -page},
 			"pgdown": {press(tea.KeyPgDown), page},
+			"shift+up": {
+				tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModShift},
+				-page,
+			},
+			"shift+down": {
+				tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift},
+				page,
+			},
 		} {
 			mockRows, asked := asks(t, logstore.Page{})
 

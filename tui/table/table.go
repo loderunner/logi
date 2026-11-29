@@ -108,10 +108,11 @@ func New(source Rows) Model {
 	return Model{
 		source: source,
 		keyMap: keyMap{
-			Up:       key.NewBinding(key.WithKeys("up")),
-			Down:     key.NewBinding(key.WithKeys("down")),
-			PageUp:   key.NewBinding(key.WithKeys("pgup")),
-			PageDown: key.NewBinding(key.WithKeys("pgdown")),
+			Up:   key.NewBinding(key.WithKeys("up")),
+			Down: key.NewBinding(key.WithKeys("down")),
+			// MacBook keyboards have no PgUp/PgDn keys, hence Shift+arrows.
+			PageUp:   key.NewBinding(key.WithKeys("pgup", "shift+up")),
+			PageDown: key.NewBinding(key.WithKeys("pgdown", "shift+down")),
 			Open:     key.NewBinding(key.WithKeys("enter")),
 		},
 		columns: columns,

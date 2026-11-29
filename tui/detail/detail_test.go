@@ -177,24 +177,56 @@ func TestModel(t *testing.T) {
 			return New().SetSize(20, 3).Open("", `{"a":[1,2,3,4,5]}`).scroll(3)
 		}
 
+		top := "{\n  \"a\": [\n    1,"
+		bottom := "    5\n  ]\n}"
 		tests := map[string]struct {
-			key  rune
+			key  tea.KeyPressMsg
 			want string
 		}{
-			"up":     {tea.KeyUp, "    1,\n    2,\n    3,"},
-			"down":   {tea.KeyDown, "    3,\n    4,\n    5"},
-			"pgup":   {tea.KeyPgUp, "{\n  \"a\": [\n    1,"},
-			"pgdown": {tea.KeyPgDown, "    5\n  ]\n}"},
+			"up": {
+				tea.KeyPressMsg{Code: tea.KeyUp},
+				"    1,\n    2,\n    3,",
+			},
+			"down": {
+				tea.KeyPressMsg{Code: tea.KeyDown},
+				"    3,\n    4,\n    5",
+			},
+			"pgup":   {tea.KeyPressMsg{Code: tea.KeyPgUp}, top},
+			"pgdown": {tea.KeyPressMsg{Code: tea.KeyPgDown}, bottom},
+			"shift+up": {
+				tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModShift},
+				top,
+			},
+			"shift+down": {
+				tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift},
+				bottom,
+			},
 		}
 
 		for name, tt := range tests {
 			t.Run(name+" scrolls", func(t *testing.T) {
-				m, cmd := middle().Update(tea.KeyPressMsg{Code: tt.key})
+				m, cmd := middle().Update(tt.key)
 
 				require.Nil(t, cmd)
 				require.Equal(t, tt.want, ansi.Strip(m.body()))
 			})
 		}
+
+		t.Run("Home and End jump to either end", func(t *testing.T) {
+			// Twelve lines in a pane of three, so a page key can't reach the
+			// ends from the middle.
+			m := New().SetSize(20, 3).
+				Open("", `{"a":[1,2,3,4,5,6,7,8]}`).
+				scroll(5)
+
+			m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
+			require.Nil(t, cmd)
+			require.Equal(t, "    8\n  ]\n}", ansi.Strip(m.body()))
+
+			m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyHome})
+			require.Nil(t, cmd)
+			require.Equal(t, "{\n  \"a\": [\n    1,", ansi.Strip(m.body()))
+		})
 
 		t.Run("Esc asks to close the pane", func(t *testing.T) {
 			m, cmd := middle().Update(tea.KeyPressMsg{Code: tea.KeyEscape})

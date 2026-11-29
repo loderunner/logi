@@ -34,6 +34,8 @@ type Model struct {
 // keyMap is the keys the pane handles.
 type keyMap struct {
 	Up, Down, PageUp, PageDown key.Binding
+	// Top and Bottom jump to the first line and to the last screenful.
+	Top, Bottom key.Binding
 	// Close asks to close the pane.
 	Close key.Binding
 }
@@ -45,10 +47,13 @@ type CloseMsg struct{}
 func New() Model {
 	return Model{
 		keyMap: keyMap{
-			Up:       key.NewBinding(key.WithKeys("up")),
-			Down:     key.NewBinding(key.WithKeys("down")),
-			PageUp:   key.NewBinding(key.WithKeys("pgup")),
-			PageDown: key.NewBinding(key.WithKeys("pgdown")),
+			Up:   key.NewBinding(key.WithKeys("up")),
+			Down: key.NewBinding(key.WithKeys("down")),
+			// MacBook keyboards have no PgUp/PgDn keys, hence Shift+arrows.
+			PageUp:   key.NewBinding(key.WithKeys("pgup", "shift+up")),
+			PageDown: key.NewBinding(key.WithKeys("pgdown", "shift+down")),
+			Top:      key.NewBinding(key.WithKeys("home")),
+			Bottom:   key.NewBinding(key.WithKeys("end")),
 			Close:    key.NewBinding(key.WithKeys("esc")),
 		},
 	}
@@ -65,8 +70,9 @@ func (m Model) SetSize(width, height int) Model {
 	return m
 }
 
-// Update handles the keys that scroll the pane, the arrows by a line and the
-// page keys by the height of the text, and Esc, which yields a CloseMsg.
+// Update handles the keys that scroll the pane, the arrows by a line, the
+// page keys by the height of the text and Home/End to either end, and Esc,
+// which yields a CloseMsg.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	press, ok := msg.(tea.KeyPressMsg)
 	if !ok {
@@ -82,6 +88,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		m = m.scroll(-m.textHeight())
 	case key.Matches(press, m.keyMap.PageDown):
 		m = m.scroll(m.textHeight())
+	case key.Matches(press, m.keyMap.Top):
+		m.offset = 0
+	case key.Matches(press, m.keyMap.Bottom):
+		m.offset = m.maxOffset()
 	case key.Matches(press, m.keyMap.Close):
 		return m, func() tea.Msg { return CloseMsg{} }
 	}
