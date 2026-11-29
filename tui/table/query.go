@@ -31,10 +31,10 @@ type ErrMsg struct {
 }
 
 // refresh cancels the in-flight page query and starts a new one. The query
-// starts from the top row of the last page that arrived, and asks for all the
-// scrolling since then. The generation number drops the pages of every
-// earlier query, which may have used other columns, another filter or another
-// height.
+// starts from the selected row of the last page that arrived, or the newest
+// row while the table follows, and asks for every move since then. The
+// generation number drops the pages of every earlier query, which may have
+// used other columns, another filter or another height.
 func (m Model) refresh() (Model, tea.Cmd) {
 	m.Stop()
 	m.cancel = nil
@@ -48,13 +48,18 @@ func (m Model) refresh() (Model, tea.Cmd) {
 	m.gen++
 
 	q := logstore.PageQuery{
-		From:  m.from,
-		Move:  m.move,
-		Limit: m.height,
+		Move:   m.move,
+		Oldest: m.oldest,
+		Line:   m.line,
+		Limit:  m.height,
 		// The Cmd runs after Update returns, and m.columns may change by then.
 		Fields: slices.Clone(m.columns),
 		// A filter is immutable, so the Cmd can share it.
 		Filter: m.filter,
+	}
+
+	if !m.following {
+		q.Selected = m.selected
 	}
 
 	return m, queryPage(ctx, m.source, q, m.gen)

@@ -22,8 +22,8 @@ type Row struct {
 	Values []string
 }
 
-// Cursor is a row's place in the (ts, id) order. A nil *Cursor stands for
-// the newest row, wherever it is.
+// Cursor is a row's place in the (ts, id) order. In a query, a nil *Cursor
+// stands for the newest row, wherever it is.
 type Cursor struct {
 	TS time.Time
 	ID int64
@@ -35,131 +35,180 @@ func (r Row) Cursor() *Cursor {
 }
 
 // PageQuery asks for a page of rows, newest first, ordered by (ts, id)
-// descending.
+// descending, around a selected row.
 type PageQuery struct {
-	// From is the top row of the page. Nil means the newest row, so the page
+	// Selected is the selected row. Nil means the newest row, so the page
 	// follows new rows.
-	From *Cursor
-	// Move shifts From before the page is read: a positive Move goes to older
-	// rows, a negative one to newer rows.
+	Selected *Cursor
+	// Move moves the selection before the page is read: a positive Move goes
+	// to older rows, a negative one to newer rows. The selection stops at the
+	// newest and the oldest rows.
 	Move int
+	// Oldest starts the selection at the oldest row instead of Selected.
+	Oldest bool
+	// Line is the line of the page the selection should be on, counted from
+	// the top.
+	Line int
 	// Limit is the number of rows to return.
 	Limit int
 	// Fields are the fields to read a value for in each row.
 	Fields []string
-	// Filter keeps only the rows it matches, before From and Move count
-	// them. Nil keeps every row.
+	// Filter keeps only the rows it matches, before the selection moves and
+	// the page is read. Nil keeps every row.
 	Filter Filter
 }
 
-// Page is a window of rows, newest first.
+// Page is a window of rows, newest first, around the selected row.
 type Page struct {
-	// From is the top row of the page after the move, or nil when it is the
-	// newest row.
-	From *Cursor
 	// Rows are the rows of the page, newest first. Each has one value per
 	// field in the query.
 	Rows []Row
+	// Selected is the selected row, which Rows holds at index Line. It is nil
+	// only when no row matches.
+	Selected *Cursor
+	// Line is the index of the selected row in Rows.
+	Line int
 }
 
-// Page moves q.From by q.Move rows and returns up to q.Limit rows starting at
-// the result.
+// Page moves the selection of q and returns up to q.Limit rows around it,
+// with the selection on q.Line when it can be.
 //
-// A move to older rows stops while the page is still full, so the page keeps
-// q.Limit rows when the store has that many. A move to newer rows that
-// reaches or passes the newest row returns a nil From.
+// The selection starts at q.Selected, or at the first match below it when
+// that row doesn't match the filter, or at the nearest match above when none
+// is below. q.Oldest starts it at the oldest row instead. It then moves by
+// q.Move, and stops at the newest and the oldest rows.
 //
-// Only the rows that q.Filter keeps count, for the move and for the page.
-// From needn't match the filter: the page starts at the first match at or
-// below it, so the page is short when fewer than q.Limit matches are there,
-// and moving newer from it reaches the newer matches.
+// The selection's line is q.Line, within the page, but it can't have more
+// rows above it than there are newer rows. It moves down when the page would
+// otherwise be short of rows that exist above it, so the page stays full
+// near the oldest row.
 //
-// The page is read after the move, in a separate query, so rows that arrive
-// in between can show in a page that follows the newest row.
+// Only the rows that q.Filter keeps count. The rows are read last, in a
+// separate query, so rows that arrive in between can push the selection to
+// another line, which Line reports.
 func (s *Store) Page(ctx context.Context, q PageQuery) (Page, error) {
-	// Render the filter once, so that a column added between the two queries
+	if q.Limit <= 0 {
+		return Page{}, nil
+	}
+
+	// Render the filter once, so that a column added between the queries
 	// can't make them disagree.
 	s.mu.RLock()
 	filter := render(q.Filter, s.columns)
 	s.mu.RUnlock()
 
-	from, err := s.move(ctx, q.From, q.Move, q.Limit, filter)
+	selected, err := s.selection(ctx, q, filter)
+	if err != nil || selected == nil {
+		return Page{}, err
+	}
+
+	above, err := s.cursorsAround(ctx, selected, ">", "ASC", q.Limit-1, filter)
 	if err != nil {
 		return Page{}, err
 	}
 
-	rows, err := s.rowsFrom(ctx, from, q.Limit, q.Fields, filter)
+	below, err := s.cursorsAround(ctx, selected, "<=", "DESC", q.Limit, filter)
 	if err != nil {
 		return Page{}, err
 	}
 
-	return Page{From: from, Rows: rows}, nil
-}
+	line := min(max(q.Line, 0), q.Limit-1, len(above))
+	line = max(line, min(q.Limit-len(below), len(above)))
 
-// move returns the cursor n rows from from. A positive n goes to older rows, a
-// negative n to newer rows. Moving older stops when fewer than limit rows would
-// remain. Only the rows that filter keeps count.
-func (s *Store) move(
-	ctx context.Context,
-	from *Cursor,
-	n int,
-	limit int,
-	filter condition,
-) (*Cursor, error) {
-	switch {
-	case n > 0:
-		return s.moveOlder(ctx, from, n, limit, filter)
-	case n < 0 && from != nil:
-		return s.moveNewer(ctx, from, -n, filter)
-	default:
-		return from, nil
+	top := selected
+	if line > 0 {
+		top = &above[line-1]
 	}
+
+	rows, err := s.rowsFrom(ctx, top, q.Limit, q.Fields, filter)
+	if err != nil {
+		return Page{}, err
+	}
+
+	for i, row := range rows {
+		if row.ID == selected.ID {
+			line = i
+
+			break
+		}
+	}
+
+	return Page{Rows: rows, Selected: selected, Line: line}, nil
 }
 
-// moveOlder moves from n rows to older rows, but not so far that fewer than
-// limit rows remain at and below the result.
-func (s *Store) moveOlder(
+// selection returns the row that q selects, or nil when no row matches.
+func (s *Store) selection(
 	ctx context.Context,
-	from *Cursor,
-	n int,
-	limit int,
+	q PageQuery,
 	filter condition,
 ) (*Cursor, error) {
-	cursors, err := s.cursorsAround(ctx, from, "<=", "DESC", n+limit, filter)
+	var (
+		start *Cursor
+		err   error
+	)
+
+	if q.Oldest {
+		start, err = s.first(ctx, nil, "<=", "ASC", filter)
+	} else {
+		start, err = s.first(ctx, q.Selected, "<=", "DESC", filter)
+	}
+
 	if err != nil {
 		return nil, err
 	}
 
-	// The cursors start at from, so index n is n rows older.
-	idx := min(n, max(len(cursors)-limit, 0))
-	if idx == 0 {
-		return from, nil
+	if start == nil && q.Selected != nil && !q.Oldest {
+		start, err = s.first(ctx, q.Selected, ">", "ASC", filter)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	return &cursors[idx], nil
-}
+	if start == nil || q.Move == 0 {
+		return start, nil
+	}
 
-// moveNewer moves from, which isn't nil, n rows to newer rows. It returns nil
-// when that reaches the newest row, or goes past it.
-func (s *Store) moveNewer(
-	ctx context.Context,
-	from *Cursor,
-	n int,
-	filter condition,
-) (*Cursor, error) {
-	// The cursors start at the row just above from, so index n-1 is n rows
-	// newer. A cursor at index n would be a row beyond the destination, which
-	// proves the destination isn't the newest row.
-	cursors, err := s.cursorsAround(ctx, from, ">", "ASC", n+1, filter)
+	if q.Move > 0 {
+		// The cursors start at start, so index q.Move is q.Move rows older.
+		cursors, err := s.cursorsAround(
+			ctx, start, "<=", "DESC", q.Move+1, filter,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		return &cursors[len(cursors)-1], nil
+	}
+
+	// The cursors start at the row just above start, so the last one is
+	// -q.Move rows newer, or the newest row.
+	cursors, err := s.cursorsAround(ctx, start, ">", "ASC", -q.Move, filter)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(cursors) <= n {
-		return nil, nil
+	if len(cursors) == 0 {
+		return start, nil
 	}
 
-	return &cursors[n-1], nil
+	return &cursors[len(cursors)-1], nil
+}
+
+// first returns the first cursor that cursorsAround returns for the same
+// arguments, or nil when there is none.
+func (s *Store) first(
+	ctx context.Context,
+	from *Cursor,
+	op string,
+	order string,
+	filter condition,
+) (*Cursor, error) {
+	cursors, err := s.cursorsAround(ctx, from, op, order, 1, filter)
+	if err != nil || len(cursors) == 0 {
+		return nil, err
+	}
+
+	return &cursors[0], nil
 }
 
 // cursorsAround returns the cursors of the rows whose cursor compares to from

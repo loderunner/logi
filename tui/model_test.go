@@ -432,11 +432,11 @@ func TestModel(t *testing.T) {
 		})
 
 		t.Run(
-			"shows following until the view scrolls away",
+			"shows following until the selection moves away",
 			func(t *testing.T) {
 				mockRows, _ := asks(
 					t,
-					logstore.Page{From: &logstore.Cursor{ID: 5}},
+					logstore.Page{Selected: &logstore.Cursor{ID: 5}},
 				)
 
 				m, _ := update(t, New(mockRows, Options{Stdin: true}), size)

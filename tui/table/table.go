@@ -36,9 +36,10 @@ const (
 var selectedStyle = lipgloss.NewStyle().Reverse(true)
 
 // Model is the table pane. It loads the page of rows it shows, newest first,
-// from its source, and queries again when ingest reports new rows, when it
-// scrolls, and when its height, its columns or its filter change. The top row
-// is the selected row, in reverse video.
+// from its source, and queries again when ingest reports new rows, when the
+// selection moves, and when its height, its columns or its filter change. One
+// row is selected, in reverse video. The view is anchored on it and on its
+// line, so rows that arrive late don't move it.
 //
 // A row's Values are its cells after the timestamp, one per column. When all
 // of them are empty, the row shows its Raw line across those columns instead,
@@ -70,14 +71,21 @@ type Model struct {
 	// noColumn.
 	message, level int
 
-	// from is the cursor of the top row on screen, or nil while the table
-	// follows the newest row. It comes from the last page and is never
-	// changed in place, so copies of the model share it.
-	from *logstore.Cursor
-	// move is the number of rows the keys have asked to scroll since the last
-	// page arrived: positive is older, negative is newer. Each query repeats
-	// it, so a query that a newer one replaces loses no key press.
-	move int
+	// selected is the cursor of the selected row, or nil until a page has
+	// one. It comes from the last page and is never changed in place, so
+	// copies of the model share it. line is the line it is on.
+	selected *logstore.Cursor
+	line     int
+	// following is whether the table follows new rows, with the newest row
+	// selected on the first line. Only Home turns it back on.
+	following bool
+	// move is the number of rows the keys have asked to move the selection
+	// since the last page arrived: positive is older, negative is newer.
+	// oldest is whether End has asked for the oldest row since then, which
+	// the move starts from. Each query repeats them, so a query that a newer
+	// one replaces loses no key press.
+	move   int
+	oldest bool
 
 	// gen numbers page queries. cancel stops the one in flight. A page with
 	// an older gen is dropped.
@@ -91,6 +99,9 @@ const noColumn = -1
 // keyMap is the keys the table handles.
 type keyMap struct {
 	Up, Down, PageUp, PageDown key.Binding
+	// Newest selects the newest row and follows new rows. Oldest selects the
+	// oldest row.
+	Newest, Oldest key.Binding
 	// Open asks to open the selected row in the detail pane.
 	Open key.Binding
 }
@@ -113,17 +124,20 @@ func New(source Rows) Model {
 			// MacBook keyboards have no PgUp/PgDn keys, hence Shift+arrows.
 			PageUp:   key.NewBinding(key.WithKeys("pgup", "shift+up")),
 			PageDown: key.NewBinding(key.WithKeys("pgdown", "shift+down")),
+			Newest:   key.NewBinding(key.WithKeys("home")),
+			Oldest:   key.NewBinding(key.WithKeys("end")),
 			Open:     key.NewBinding(key.WithKeys("enter")),
 		},
-		columns: columns,
-		message: messageIndex(columns),
-		level:   levelIndex(columns),
+		following: true,
+		columns:   columns,
+		message:   messageIndex(columns),
+		level:     levelIndex(columns),
 	}
 }
 
 // SetSize returns the table resized to width columns and height lines. A page
 // holds as many rows as the table shows, so a new height loads the page again,
-// from the same top row.
+// around the same selected row.
 func (m Model) SetSize(width, height int) (Model, tea.Cmd) {
 	resized := height != m.height
 	m.width = width
@@ -137,17 +151,19 @@ func (m Model) SetSize(width, height int) (Model, tea.Cmd) {
 }
 
 // SetFilter returns the table filtered by f, or showing every row when f is
-// nil, and the query that loads the page again from the same top row.
+// nil, and the query that loads the page again around the same selected row.
+// When that row doesn't match, the first match below it is selected.
 func (m Model) SetFilter(f logstore.Filter) (Model, tea.Cmd) {
 	m.filter = f
 
 	return m.refresh()
 }
 
-// Following reports whether the table follows the newest row, which it does
-// until it scrolls away from it.
+// Following reports whether the table follows new rows. It does at first,
+// stops once the selection moves off the newest row, and starts again on
+// Home.
 func (m Model) Following() bool {
-	return m.from == nil
+	return m.following
 }
 
 // Update handles the keys that scroll the table and open the selected row,
@@ -168,8 +184,14 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 
-		m.from = msg.page.From
+		// A page without rows has no selection, so the last one stays.
+		if msg.page.Selected != nil {
+			m.selected = msg.page.Selected
+		}
+
+		m.line = msg.page.Line
 		m.move = 0
+		m.oldest = false
 		m = m.setRows(msg.page.Rows)
 	}
 
@@ -180,19 +202,32 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keyMap.Up):
-		return m.scroll(-1)
+		return m.moveSelection(-1)
 	case key.Matches(msg, m.keyMap.Down):
-		return m.scroll(1)
+		return m.moveSelection(1)
 	case key.Matches(msg, m.keyMap.PageUp):
-		return m.scroll(-m.height)
+		return m.moveSelection(-m.height)
 	case key.Matches(msg, m.keyMap.PageDown):
-		return m.scroll(m.height)
+		return m.moveSelection(m.height)
+	case key.Matches(msg, m.keyMap.Newest):
+		m.following = true
+		m.line = 0
+		m.move = 0
+		m.oldest = false
+
+		return m.refresh()
+	case key.Matches(msg, m.keyMap.Oldest):
+		m.following = false
+		m.move = 0
+		m.oldest = true
+
+		return m.refresh()
 	case key.Matches(msg, m.keyMap.Open):
-		if len(m.rows) == 0 {
+		if m.line >= len(m.rows) {
 			return m, nil
 		}
 
-		row := m.rows[0]
+		row := m.rows[m.line]
 
 		return m, func() tea.Msg { return OpenMsg{Row: row} }
 	}
@@ -200,9 +235,16 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// scroll asks to move the view by n rows, positive for older rows, and loads
-// the page again.
-func (m Model) scroll(n int) (Model, tea.Cmd) {
+// moveSelection asks to move the selection by n rows, positive for older
+// rows, and loads the page again. While the table follows, the newest row is
+// selected, so moving to newer rows does nothing, and moving to older rows
+// stops following.
+func (m Model) moveSelection(n int) (Model, tea.Cmd) {
+	if m.following && n < 0 {
+		return m, nil
+	}
+
+	m.following = false
 	m.move += n
 
 	return m.refresh()
@@ -290,7 +332,7 @@ func (m Model) View() string {
 	lines := make([]string, m.height)
 
 	for i, row := range m.rows[:min(len(m.rows), m.height)] {
-		lines[i] = m.line(row, i == 0)
+		lines[i] = m.render(row, i == m.line)
 	}
 
 	return strings.Join(lines, "\n")
@@ -305,9 +347,9 @@ func FormatTime(t time.Time) string {
 	return t.UTC().Format(timeLayout)
 }
 
-// line renders one row, cut to the width. A selected row is in reverse video
-// and padded to the width, so the highlight spans the pane.
-func (m Model) line(row logstore.Row, selected bool) string {
+// render renders one row, cut to the width. A selected row is in reverse
+// video and padded to the width, so the highlight spans the pane.
+func (m Model) render(row logstore.Row, selected bool) string {
 	c := clip{left: m.width}
 
 	c.value(FormatTime(row.TS))

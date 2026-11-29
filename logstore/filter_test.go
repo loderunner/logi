@@ -174,13 +174,13 @@ func TestPageFilter(t *testing.T) {
 		store, _ := threes(t)
 
 		page, err := store.Page(ctx, PageQuery{
-			From:   cursorOf(15),
-			Move:   2,
-			Limit:  3,
-			Filter: nil,
+			Selected: cursorOf(15),
+			Move:     2,
+			Limit:    3,
+			Filter:   nil,
 		})
 		require.NoError(t, err)
-		require.Equal(t, cursorOf(13), page.From)
+		require.Equal(t, cursorOf(13), page.Selected)
 		require.Equal(t, idRange(13, 11), rowIDs(page.Rows))
 	})
 
@@ -193,7 +193,7 @@ func TestPageFilter(t *testing.T) {
 			Filter: f,
 		})
 		require.NoError(t, err)
-		require.Nil(t, page.From)
+		require.Equal(t, cursorOf(18), page.Selected)
 		require.Equal(t, []int64{18, 15, 12, 9}, rowIDs(page.Rows))
 
 		for _, r := range page.Rows {
@@ -201,128 +201,121 @@ func TestPageFilter(t *testing.T) {
 		}
 	})
 
-	t.Run("a page from a cursor stays below it", func(t *testing.T) {
-		store, f := threes(t)
-
-		// The cursor's condition holds an OR, so it needs its parentheses next
-		// to the filter's, or the rows above From would leak in.
-		page, err := store.Page(ctx, PageQuery{
-			From:   cursorOf(10),
-			Limit:  5,
-			Filter: f,
-		})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(10), page.From)
-		require.Equal(t, []int64{9, 6, 3}, rowIDs(page.Rows))
-	})
-
-	t.Run("moving older counts only matching rows", func(t *testing.T) {
-		store, f := threes(t)
-
-		// From doesn't match. The matches at and below it are 18, 15, 12, 9.
-		page, err := store.Page(ctx, PageQuery{
-			From:   cursorOf(20),
-			Move:   2,
-			Limit:  2,
-			Filter: f,
-		})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(12), page.From)
-		require.Equal(t, []int64{12, 9}, rowIDs(page.Rows))
-	})
-
-	t.Run("moving older stops while the page is full", func(t *testing.T) {
-		store, f := threes(t)
-
-		page, err := store.Page(ctx, PageQuery{
-			From:   cursorOf(20),
-			Move:   50,
-			Limit:  4,
-			Filter: f,
-		})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(12), page.From)
-		require.Equal(t, []int64{12, 9, 6, 3}, rowIDs(page.Rows))
-	})
-
-	t.Run("a short page below the anchor", func(t *testing.T) {
-		store, f := threes(t)
-
-		// Only 6 and 3 are at or below row 7, so the page is short, and
-		// moving older has nowhere to go.
-		page, err := store.Page(ctx, PageQuery{
-			From:   cursorOf(7),
-			Limit:  5,
-			Filter: f,
-		})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(7), page.From)
-		require.Equal(t, []int64{6, 3}, rowIDs(page.Rows))
-
-		page, err = store.Page(ctx, PageQuery{
-			From:   cursorOf(7),
-			Move:   1,
-			Limit:  5,
-			Filter: f,
-		})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(7), page.From)
-		require.Equal(t, []int64{6, 3}, rowIDs(page.Rows))
-	})
-
-	t.Run("moving newer from a row that doesn't match", func(t *testing.T) {
-		store, f := threes(t)
-
-		// The matches above row 7 are 9, 12, 15, 18, so one row newer is 9.
-		page, err := store.Page(ctx, PageQuery{
-			From:   cursorOf(7),
-			Move:   -1,
-			Limit:  5,
-			Filter: f,
-		})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(9), page.From)
-		require.Equal(t, []int64{9, 6, 3}, rowIDs(page.Rows))
-
-		page, err = store.Page(ctx, PageQuery{
-			From:   cursorOf(7),
-			Move:   -3,
-			Limit:  5,
-			Filter: f,
-		})
-		require.NoError(t, err)
-		require.Equal(t, cursorOf(15), page.From)
-		require.Equal(t, []int64{15, 12, 9, 6, 3}, rowIDs(page.Rows))
-	})
-
-	t.Run("moving newer past the newest match follows new rows",
+	t.Run("a selection that doesn't match moves to the match below it",
 		func(t *testing.T) {
 			store, f := threes(t)
 
 			page, err := store.Page(ctx, PageQuery{
-				From:   cursorOf(7),
-				Move:   -4,
-				Limit:  3,
-				Filter: f,
+				Selected: cursorOf(10),
+				Limit:    2,
+				Filter:   f,
 			})
 			require.NoError(t, err)
-			require.Nil(t, page.From)
-			require.Equal(t, []int64{18, 15, 12}, rowIDs(page.Rows))
+			require.Equal(t, cursorOf(9), page.Selected)
+			require.Equal(t, []int64{9, 6}, rowIDs(page.Rows))
+
+			// The cursor's condition holds an OR, so it needs its parentheses
+			// next to the filter's, or rows that don't match would leak in.
+			page, err = store.Page(ctx, PageQuery{
+				Selected: cursorOf(10),
+				Limit:    5,
+				Filter:   f,
+			})
+			require.NoError(t, err)
+			require.Equal(t, []int64{15, 12, 9, 6, 3}, rowIDs(page.Rows))
+			require.Equal(t, 2, page.Line)
 		})
+
+	t.Run("a selection with no match below moves to the one above",
+		func(t *testing.T) {
+			store, f := threes(t)
+
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(2),
+				Limit:    2,
+				Filter:   f,
+			})
+			require.NoError(t, err)
+			require.Equal(t, cursorOf(3), page.Selected)
+			require.Equal(t, []int64{6, 3}, rowIDs(page.Rows))
+			require.Equal(t, 1, page.Line)
+		})
+
+	t.Run("moving older counts only matching rows", func(t *testing.T) {
+		store, f := threes(t)
+
+		page, err := store.Page(ctx, PageQuery{
+			Selected: cursorOf(20),
+			Move:     2,
+			Limit:    2,
+			Filter:   f,
+		})
+		require.NoError(t, err)
+		require.Equal(t, cursorOf(12), page.Selected)
+		require.Equal(t, []int64{12, 9}, rowIDs(page.Rows))
+	})
+
+	t.Run("moving older stops at the oldest match", func(t *testing.T) {
+		store, f := threes(t)
+
+		page, err := store.Page(ctx, PageQuery{
+			Selected: cursorOf(20),
+			Move:     50,
+			Limit:    4,
+			Filter:   f,
+		})
+		require.NoError(t, err)
+		require.Equal(t, cursorOf(3), page.Selected)
+		require.Equal(t, []int64{12, 9, 6, 3}, rowIDs(page.Rows))
+		require.Equal(t, 3, page.Line)
+	})
+
+	t.Run("moving newer counts only matching rows", func(t *testing.T) {
+		store, f := threes(t)
+
+		// Row 7 doesn't match, so the selection starts at 6, and the matches
+		// above it are 9, 12, 15 and 18.
+		for move, want := range map[int]int64{-1: 9, -3: 15, -10: 18} {
+			page, err := store.Page(ctx, PageQuery{
+				Selected: cursorOf(7),
+				Move:     move,
+				Limit:    3,
+				Filter:   f,
+			})
+			require.NoError(t, err)
+			require.Equal(t, cursorOf(want), page.Selected, "move %d", move)
+		}
+	})
+
+	t.Run("Oldest selects the oldest match", func(t *testing.T) {
+		store, f := threes(t)
+
+		page, err := store.Page(ctx, PageQuery{
+			Oldest: true,
+			Limit:  3,
+			Filter: f,
+		})
+		require.NoError(t, err)
+		require.Equal(t, cursorOf(3), page.Selected)
+		require.Equal(t, []int64{9, 6, 3}, rowIDs(page.Rows))
+	})
 
 	t.Run("no matches gives an empty page", func(t *testing.T) {
 		store, _ := threes(t)
 		f := Match{Field: "kind", Value: "none"}
 
-		for _, move := range []int{0, 3, -3} {
-			page, err := store.Page(ctx, PageQuery{
-				From:   cursorOf(10),
-				Move:   move,
-				Limit:  5,
-				Filter: f,
-			})
+		for _, q := range []PageQuery{
+			{Selected: cursorOf(10)},
+			{Selected: cursorOf(10), Move: 3},
+			{Selected: cursorOf(10), Move: -3},
+			{Oldest: true},
+		} {
+			q.Limit = 5
+			q.Filter = f
+
+			page, err := store.Page(ctx, q)
 			require.NoError(t, err)
-			require.Empty(t, page.Rows)
+			require.Equal(t, Page{}, page)
 		}
 	})
 }

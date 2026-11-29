@@ -418,6 +418,21 @@ func TestModel(t *testing.T) {
 			require.Equal(t, stamp+"older", below)
 		})
 
+		t.Run("is on its line", func(t *testing.T) {
+			m := sized(40, 2).setRows(rawRows("newest", "older"))
+			m.line = 1
+
+			top, below, _ := strings.Cut(m.View(), "\n")
+
+			require.Equal(t, stamp+"newest", top)
+			require.Equal(
+				t,
+				"\x1b[7m"+stamp+"older"+strings.Repeat(" ", 40-len(stamp)-5)+
+					"\x1b[m",
+				below,
+			)
+		})
+
 		t.Run("is padded to the width when cut", func(t *testing.T) {
 			m := sized(len(stamp)+4, 1).setRows(rawRows("0123456789"))
 
