@@ -397,6 +397,7 @@ the same ingest path for both:
 | `tui/` | Root model: layout, focus, the keys no pane handles, what one pane passes to another (such as the filter), status bar. |
 | `tui/table/`, `tui/histogram/`, `tui/filterbar/`, `tui/picker/`, `tui/detail/` | One package per pane, with its own keys and queries. The table holds its page query, its scroll position, its selection and its default columns. |
 | `cmd/genlogs/` | Synthetic log generator: streams like `tail -f` by default, writes a sized batch with `-size-mb`. For manual runs. |
+| `synth/` | The synthetic logs that genlogs writes, for tests and benchmarks too. |
 
 ## Deliverables
 

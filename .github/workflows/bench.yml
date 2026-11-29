@@ -1,0 +1,54 @@
+name: Benchmarks
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The checkout is the merge commit of the pull request, so its first
+      # parent is the base it merges into.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: go-task/setup-task@v2
+
+      - run: task download
+
+      - name: Compare with the base
+        run: task bench:compare -- HEAD^1 bench-out
+
+      - name: Write the job summary
+        run: |
+          {
+            echo '```'
+            cat bench-out/benchstat.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # A pull request from a fork gets a read-only token, so it can't comment.
+      # Its results are in the job summary.
+      - name: Comment on the pull request
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: BASE_SHA=$(git rev-parse HEAD^1) scripts/bench-comment.sh bench-out
