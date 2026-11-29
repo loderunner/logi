@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Sets up a Linux dev machine for logi: go-task, golangci-lint, a C toolchain
-# (DuckDB uses cgo) and the Go modules. Idempotent: every step checks before it
+# Sets up a Linux dev machine for logi: go-task, golangci-lint, gh with the
+# gh-stack extension, a C toolchain (DuckDB uses cgo) and the Go modules. Idempotent: every step checks before it
 # acts, so re-running is safe and fast. The cloud environment's setup script
 # calls this file, so this is the single source of truth.
 #
 # Tools come from Nix (nixpkgs), which carries golangci-lint v2 matching CI.
+# The gh CLI comes from Nix too, and the gh-stack extension from GitHub releases.
 # Go itself fetches the toolchain named in go.mod (GOTOOLCHAIN=auto).
 set -euo pipefail
 
@@ -42,9 +43,22 @@ nix_install() {
 command -v go >/dev/null || nix_install go go
 nix_install task go-task
 nix_install golangci-lint golangci-lint
+command -v gh >/dev/null || nix_install gh gh
+
+# `gh stack` (stacked PRs) is a binary extension downloaded from GitHub
+# releases, so it needs network access to github.com and api.github.com, and a
+# token (GH_TOKEN or GITHUB_TOKEN) to avoid anonymous rate limits. It is not
+# needed to build or test, so a failure warns instead of blocking the session.
+if gh extension list 2>/dev/null | grep -q 'github/gh-stack'; then
+  log "gh stack already installed"
+elif gh extension install github/gh-stack >&2; then
+  log "installed gh stack"
+else
+  log "WARNING: could not install gh stack; check network access and GH_TOKEN"
+fi
 
 # Project dependencies; also fetches the go.mod toolchain.
 log "downloading Go modules in $REPO"
 (cd "$REPO" && task download)
 
-log "done: $(go version), task $(task --version), $(golangci-lint version 2>&1 | head -1)"
+log "done: $(go version), task $(task --version), $(golangci-lint version 2>&1 | head -1), $(gh --version | head -1)"
