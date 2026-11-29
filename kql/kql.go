@@ -16,7 +16,7 @@
 // A filter matches the whole input. A char is any rune, a space is a rune for
 // which [unicode.IsSpace] is true, and A - B matches what A matches except B.
 //
-// A field is the exact, case-sensitive flattened key, such as "http.method".
+// A field is the exact, case-sensitive flattened name, such as "http.method".
 // A bare value runs to the next whitespace and reserves no characters, so
 // "time:12:30" is the field "time" and the value "12:30". A double quote is
 // special only at the start of a field or value. Inside quotes, only \" and
@@ -105,7 +105,7 @@ func (p *parser) filter() (logstore.Filter, error) {
 
 // term = field ":" value
 func (p *parser) term() (logstore.Filter, error) {
-	key, err := p.field()
+	field, err := p.field()
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (p *parser) term() (logstore.Filter, error) {
 		return nil, err
 	}
 
-	return logstore.Match{Key: key, Value: value}, nil
+	return logstore.Match{Field: field, Value: value}, nil
 }
 
 // field      = quoted | bare_field

@@ -13,7 +13,7 @@ import (
 // Rows is where the table gets its pages. *logstore.Store satisfies it.
 type Rows interface {
 	// Page returns a page of rows, newest first, each with the value of every
-	// key in the query.
+	// field in the query.
 	Page(ctx context.Context, q logstore.PageQuery) (logstore.Page, error)
 }
 
@@ -33,7 +33,7 @@ type ErrMsg struct {
 // refresh cancels the in-flight page query and starts a new one. The query
 // starts from the top row of the last page that arrived, and asks for all the
 // scrolling since then. The generation number drops the pages of every
-// earlier query, which may have used other keys, another filter or another
+// earlier query, which may have used other columns, another filter or another
 // height.
 func (m Model) refresh() (Model, tea.Cmd) {
 	m.Stop()
@@ -52,7 +52,7 @@ func (m Model) refresh() (Model, tea.Cmd) {
 		Move:  m.move,
 		Limit: m.height,
 		// The Cmd runs after Update returns, and m.columns may change by then.
-		Keys: slices.Clone(m.columns),
+		Fields: slices.Clone(m.columns),
 		// A filter is immutable, so the Cmd can share it.
 		Filter: m.filter,
 	}

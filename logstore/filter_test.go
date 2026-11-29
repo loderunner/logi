@@ -46,16 +46,16 @@ func TestMatch(t *testing.T) {
 			)
 
 			require.Equal(t, []int64{6, 1}, filtered(t, store,
-				Match{Key: "level", Value: "error"}))
+				Match{Field: "level", Value: "error"}))
 			require.Equal(t, []int64{3}, filtered(t, store,
-				Match{Key: "level", Value: "ERROR"}))
+				Match{Field: "level", Value: "ERROR"}))
 			require.Empty(t, filtered(t, store,
-				Match{Key: "level", Value: "err"}))
+				Match{Field: "level", Value: "err"}))
 			require.Empty(t, filtered(t, store,
-				Match{Key: "level", Value: "%"}))
+				Match{Field: "level", Value: "%"}))
 		})
 
-	t.Run("matches a dotted key by its exact name", func(t *testing.T) {
+	t.Run("matches a dotted field by its exact name", func(t *testing.T) {
 		store, w := newTestStore(t)
 		storeFields(t, w,
 			map[string]string{"http.method": "GET"},
@@ -63,12 +63,12 @@ func TestMatch(t *testing.T) {
 		)
 
 		require.Equal(t, []int64{1}, filtered(t, store,
-			Match{Key: "http.method", Value: "GET"}))
+			Match{Field: "http.method", Value: "GET"}))
 		require.Equal(t, []int64{2}, filtered(t, store,
-			Match{Key: "http", Value: "GET"}))
+			Match{Field: "http", Value: "GET"}))
 	})
 
-	t.Run("an unseen key matches nothing, unless the value is empty",
+	t.Run("an unseen field matches nothing, unless the value is empty",
 		func(t *testing.T) {
 			store, w := newTestStore(t)
 			storeFields(t, w,
@@ -77,16 +77,16 @@ func TestMatch(t *testing.T) {
 			)
 
 			require.Empty(t, filtered(t, store,
-				Match{Key: "service", Value: "billing"}))
+				Match{Field: "service", Value: "billing"}))
 			require.Equal(t, []int64{2, 1}, filtered(t, store,
-				Match{Key: "service", Value: ""}))
+				Match{Field: "service", Value: ""}))
 		})
 
-	t.Run("a key starts matching once its column exists", func(t *testing.T) {
+	t.Run("a field starts matching once its column exists", func(t *testing.T) {
 		store, w := newTestStore(t)
 		storeFields(t, w, map[string]string{"level": "error"})
 
-		f := Match{Key: "service", Value: "billing"}
+		f := Match{Field: "service", Value: "billing"}
 		require.Empty(t, filtered(t, store, f))
 
 		err := w.Append(
@@ -103,10 +103,10 @@ func TestMatch(t *testing.T) {
 
 		require.Equal(t, []int64{2}, filtered(t, store, f))
 		require.Equal(t, []int64{1}, filtered(t, store,
-			Match{Key: "service", Value: ""}))
+			Match{Field: "service", Value: ""}))
 	})
 
-	t.Run("an empty value matches a missing key and an empty string",
+	t.Run("an empty value matches a missing field and an empty string",
 		func(t *testing.T) {
 			store, w := newTestStore(t)
 			storeFields(t, w,
@@ -117,28 +117,31 @@ func TestMatch(t *testing.T) {
 			)
 
 			require.Equal(t, []int64{3, 2}, filtered(t, store,
-				Match{Key: "level", Value: ""}))
+				Match{Field: "level", Value: ""}))
 			require.Equal(t, []int64{4}, filtered(t, store,
-				Match{Key: "level", Value: "info"}))
+				Match{Field: "level", Value: "info"}))
 		})
 
-	t.Run("quotes in the key and the value are plain text", func(t *testing.T) {
-		store, w := newTestStore(t)
-		storeFields(t, w,
-			map[string]string{`a"b`: "o'brien"},
-			map[string]string{`a"b`: "x", "a": "o'brien"},
-			map[string]string{`a"b`: `' OR '1'='1`},
-		)
+	t.Run(
+		"quotes in the field and the value are plain text",
+		func(t *testing.T) {
+			store, w := newTestStore(t)
+			storeFields(t, w,
+				map[string]string{`a"b`: "o'brien"},
+				map[string]string{`a"b`: "x", "a": "o'brien"},
+				map[string]string{`a"b`: `' OR '1'='1`},
+			)
 
-		require.Equal(t, []int64{1}, filtered(t, store,
-			Match{Key: `a"b`, Value: "o'brien"}))
-		require.Equal(t, []int64{3}, filtered(t, store,
-			Match{Key: `a"b`, Value: `' OR '1'='1`}))
-		require.Equal(t, []int64{2}, filtered(t, store,
-			Match{Key: "a", Value: "o'brien"}))
-		require.Empty(t, filtered(t, store,
-			Match{Key: `a"b" OR TRUE --`, Value: "x"}))
-	})
+			require.Equal(t, []int64{1}, filtered(t, store,
+				Match{Field: `a"b`, Value: "o'brien"}))
+			require.Equal(t, []int64{3}, filtered(t, store,
+				Match{Field: `a"b`, Value: `' OR '1'='1`}))
+			require.Equal(t, []int64{2}, filtered(t, store,
+				Match{Field: "a", Value: "o'brien"}))
+			require.Empty(t, filtered(t, store,
+				Match{Field: `a"b" OR TRUE --`, Value: "x"}))
+		},
+	)
 }
 
 func TestPageFilter(t *testing.T) {
@@ -164,20 +167,20 @@ func TestPageFilter(t *testing.T) {
 
 		storeFields(t, w, fields...)
 
-		return store, Match{Key: "kind", Value: "m"}
+		return store, Match{Field: "kind", Value: "m"}
 	}
 
 	t.Run("a nil filter keeps every row", func(t *testing.T) {
 		store, _ := threes(t)
 
 		page, err := store.Page(ctx, PageQuery{
-			From:   keyOf(15),
+			From:   cursorOf(15),
 			Move:   2,
 			Limit:  3,
 			Filter: nil,
 		})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(13), page.From)
+		require.Equal(t, cursorOf(13), page.From)
 		require.Equal(t, idRange(13, 11), rowIDs(page.Rows))
 	})
 
@@ -186,7 +189,7 @@ func TestPageFilter(t *testing.T) {
 
 		page, err := store.Page(ctx, PageQuery{
 			Limit:  4,
-			Keys:   []string{"kind"},
+			Fields: []string{"kind"},
 			Filter: f,
 		})
 		require.NoError(t, err)
@@ -198,18 +201,18 @@ func TestPageFilter(t *testing.T) {
 		}
 	})
 
-	t.Run("a page from a key stays below it", func(t *testing.T) {
+	t.Run("a page from a cursor stays below it", func(t *testing.T) {
 		store, f := threes(t)
 
-		// The key's condition holds an OR, so it needs its parentheses next to
-		// the filter's, or the rows above From would leak in.
+		// The cursor's condition holds an OR, so it needs its parentheses next
+		// to the filter's, or the rows above From would leak in.
 		page, err := store.Page(ctx, PageQuery{
-			From:   keyOf(10),
+			From:   cursorOf(10),
 			Limit:  5,
 			Filter: f,
 		})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(10), page.From)
+		require.Equal(t, cursorOf(10), page.From)
 		require.Equal(t, []int64{9, 6, 3}, rowIDs(page.Rows))
 	})
 
@@ -218,13 +221,13 @@ func TestPageFilter(t *testing.T) {
 
 		// From doesn't match. The matches at and below it are 18, 15, 12, 9.
 		page, err := store.Page(ctx, PageQuery{
-			From:   keyOf(20),
+			From:   cursorOf(20),
 			Move:   2,
 			Limit:  2,
 			Filter: f,
 		})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(12), page.From)
+		require.Equal(t, cursorOf(12), page.From)
 		require.Equal(t, []int64{12, 9}, rowIDs(page.Rows))
 	})
 
@@ -232,13 +235,13 @@ func TestPageFilter(t *testing.T) {
 		store, f := threes(t)
 
 		page, err := store.Page(ctx, PageQuery{
-			From:   keyOf(20),
+			From:   cursorOf(20),
 			Move:   50,
 			Limit:  4,
 			Filter: f,
 		})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(12), page.From)
+		require.Equal(t, cursorOf(12), page.From)
 		require.Equal(t, []int64{12, 9, 6, 3}, rowIDs(page.Rows))
 	})
 
@@ -248,22 +251,22 @@ func TestPageFilter(t *testing.T) {
 		// Only 6 and 3 are at or below row 7, so the page is short, and
 		// moving older has nowhere to go.
 		page, err := store.Page(ctx, PageQuery{
-			From:   keyOf(7),
+			From:   cursorOf(7),
 			Limit:  5,
 			Filter: f,
 		})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(7), page.From)
+		require.Equal(t, cursorOf(7), page.From)
 		require.Equal(t, []int64{6, 3}, rowIDs(page.Rows))
 
 		page, err = store.Page(ctx, PageQuery{
-			From:   keyOf(7),
+			From:   cursorOf(7),
 			Move:   1,
 			Limit:  5,
 			Filter: f,
 		})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(7), page.From)
+		require.Equal(t, cursorOf(7), page.From)
 		require.Equal(t, []int64{6, 3}, rowIDs(page.Rows))
 	})
 
@@ -272,23 +275,23 @@ func TestPageFilter(t *testing.T) {
 
 		// The matches above row 7 are 9, 12, 15, 18, so one row newer is 9.
 		page, err := store.Page(ctx, PageQuery{
-			From:   keyOf(7),
+			From:   cursorOf(7),
 			Move:   -1,
 			Limit:  5,
 			Filter: f,
 		})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(9), page.From)
+		require.Equal(t, cursorOf(9), page.From)
 		require.Equal(t, []int64{9, 6, 3}, rowIDs(page.Rows))
 
 		page, err = store.Page(ctx, PageQuery{
-			From:   keyOf(7),
+			From:   cursorOf(7),
 			Move:   -3,
 			Limit:  5,
 			Filter: f,
 		})
 		require.NoError(t, err)
-		require.Equal(t, keyOf(15), page.From)
+		require.Equal(t, cursorOf(15), page.From)
 		require.Equal(t, []int64{15, 12, 9, 6, 3}, rowIDs(page.Rows))
 	})
 
@@ -297,7 +300,7 @@ func TestPageFilter(t *testing.T) {
 			store, f := threes(t)
 
 			page, err := store.Page(ctx, PageQuery{
-				From:   keyOf(7),
+				From:   cursorOf(7),
 				Move:   -4,
 				Limit:  3,
 				Filter: f,
@@ -309,11 +312,11 @@ func TestPageFilter(t *testing.T) {
 
 	t.Run("no matches gives an empty page", func(t *testing.T) {
 		store, _ := threes(t)
-		f := Match{Key: "kind", Value: "none"}
+		f := Match{Field: "kind", Value: "none"}
 
 		for _, move := range []int{0, 3, -3} {
 			page, err := store.Page(ctx, PageQuery{
-				From:   keyOf(10),
+				From:   cursorOf(10),
 				Move:   move,
 				Limit:  5,
 				Filter: f,

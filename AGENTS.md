@@ -27,8 +27,22 @@ tui/                    the bubbletea root model
 ```
 
 Each feature package owns its slice. Interfaces are declared in the package that
-uses them (`ingest.Appender`, `table.Rows`), and the concrete types in `logstore`
-satisfy them. `main.go` connects the two.
+uses them (`ingest.Appender`, `table.Rows`), and the concrete types in
+`logstore` satisfy them. `main.go` connects the two.
+
+## Vocabulary
+
+Use one word per concept, in code, comments and docs:
+
+- A **field** is a flattened JSON name and its value in a line, such as
+  `http.method`. `ingest` finds fields, `kql` filters on them, and
+  `PageQuery.Fields` asks for their values.
+- A **column** shows one field in the table, after the timestamp. In `logstore`,
+  it is also the SQL column (`k1`, `k2`, …) that stores a field. Only `logstore`
+  sees those names.
+- A **cursor** is a row's place in the `(ts, id)` order: `logstore.Cursor`. It
+  travels as a `*Cursor`, and nil stands for the newest row.
+- A **key** is a key on the keyboard, as in `keyMap` and `key.Binding`.
 
 ## Tasks
 

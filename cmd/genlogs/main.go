@@ -8,9 +8,9 @@
 // -start-time, the first line gets that time, and a stream then runs its clock
 // in real time from there.
 //
-// The output has nested objects, an array field, keys that appear on only some
-// lines, about 2% out-of-order timestamps and about 0.1% lines that aren't
-// JSON.
+// The output has nested objects, an array field, fields that appear on only
+// some lines, about 2% out-of-order timestamps and about 0.1% lines that
+// aren't JSON.
 //
 // If the reader closes the pipe, genlogs exits with status 0, as it does on
 // SIGINT.

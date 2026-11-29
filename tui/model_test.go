@@ -136,7 +136,7 @@ func TestModel(t *testing.T) {
 		t.Run("Ingested fills the table", func(t *testing.T) {
 			mockRows := table_mock.NewMockRows(gomock.NewController(t))
 			mockRows.EXPECT().
-				Page(gomock.Any(), logstore.PageQuery{Limit: 5, Keys: []string{"_raw"}}).
+				Page(gomock.Any(), logstore.PageQuery{Limit: 5, Fields: []string{"_raw"}}).
 				Return(logstore.Page{Rows: []logstore.Row{{ID: 2, Raw: "newer", Values: []string{""}}, {ID: 1, Raw: "older", Values: []string{""}}}}, nil).
 				Times(2)
 
@@ -436,7 +436,7 @@ func TestModel(t *testing.T) {
 			func(t *testing.T) {
 				mockRows, _ := asks(
 					t,
-					logstore.Page{From: &logstore.Key{ID: 5}},
+					logstore.Page{From: &logstore.Cursor{ID: 5}},
 				)
 
 				m, _ := update(t, New(mockRows, Options{Stdin: true}), size)
@@ -467,7 +467,7 @@ func TestModel(t *testing.T) {
 
 	t.Run("filter bar", func(t *testing.T) {
 		slash := tea.KeyPressMsg{Code: '/', Text: "/"}
-		onlyErrors := logstore.Match{Key: "level", Value: "error"}
+		onlyErrors := logstore.Match{Field: "level", Value: "error"}
 
 		// typed returns m after the keys that type text.
 		typed := func(t *testing.T, m Model, text string) Model {

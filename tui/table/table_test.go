@@ -62,7 +62,7 @@ func sized(width, height int) Model {
 }
 
 // withLevel returns the table coloring column i by log level, as it does for
-// a level key in the columns.
+// a level field in the columns.
 func (m Model) withLevel(i int) Model {
 	m.level = i
 
@@ -70,7 +70,7 @@ func (m Model) withLevel(i int) Model {
 }
 
 // withMessage returns the table treating column i as the message column, as
-// it does for a message key in the columns.
+// it does for a message field in the columns.
 func (m Model) withMessage(i int) Model {
 	m.message = i
 
@@ -238,7 +238,7 @@ func TestModel(t *testing.T) {
 
 			m = m.setRows(cellRows([]string{"error", "a"}))
 			m = m.setRows(cellRows([]string{"info", "b"}))
-			m = m.setKnown([]string{"level", "msg"}, "")
+			m = m.addFields([]string{"level", "msg"}, "")
 
 			require.Equal(t, stamp+"info b", shown(m))
 		})

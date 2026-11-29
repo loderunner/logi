@@ -297,7 +297,7 @@ func TestRun(t *testing.T) {
 		})
 	})
 
-	t.Run("reports the new keys of each flush", func(t *testing.T) {
+	t.Run("reports the new fields of each flush", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockAppender := ingest_mock.NewMockAppender(ctrl)
@@ -324,7 +324,7 @@ func TestRun(t *testing.T) {
 			err := <-h.done
 			require.NoError(t, err)
 			require.Equal(t, []Ingested{
-				{Rows: 1, Bytes: 18, NewKeys: []string{"a", "b"}},
+				{Rows: 1, Bytes: 18, NewFields: []string{"a", "b"}},
 				{Rows: 2, Bytes: 28},
 				{Rows: 2, Bytes: 28, EOF: true},
 			}, *h.notified)
@@ -421,7 +421,7 @@ func TestRun(t *testing.T) {
 			require.Equal(
 				t,
 				"log.time",
-				(*h.notified)[len(*h.notified)-1].TimeKey,
+				(*h.notified)[len(*h.notified)-1].TimeField,
 			)
 		})
 	})
@@ -488,7 +488,7 @@ func TestRun(t *testing.T) {
 		})
 	})
 
-	t.Run("reports the time key once it is found", func(t *testing.T) {
+	t.Run("reports the time field once it is found", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockAppender := ingest_mock.NewMockAppender(ctrl)
@@ -515,9 +515,9 @@ func TestRun(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, []Ingested{
 				{Rows: 1, Bytes: 1},
-				{Rows: 2, Bytes: 2, TimeKey: "@timestamp"},
-				{Rows: 3, Bytes: 3, TimeKey: "@timestamp"},
-				{Rows: 3, Bytes: 3, TimeKey: "@timestamp", EOF: true},
+				{Rows: 2, Bytes: 2, TimeField: "@timestamp"},
+				{Rows: 3, Bytes: 3, TimeField: "@timestamp"},
+				{Rows: 3, Bytes: 3, TimeField: "@timestamp", EOF: true},
 			}, *h.notified)
 		})
 	})

@@ -51,7 +51,7 @@ func TestQueries(t *testing.T) {
 		t.Run("returns a query that fills the table", func(t *testing.T) {
 			mockRows := table_mock.NewMockRows(gomock.NewController(t))
 			mockRows.EXPECT().
-				Page(gomock.Any(), logstore.PageQuery{Limit: page, Keys: []string{"_raw"}}).
+				Page(gomock.Any(), logstore.PageQuery{Limit: page, Fields: []string{"_raw"}}).
 				Return(logstore.Page{Rows: rawRows("newer", "older")}, nil)
 
 			m, cmd := New(mockRows).SetSize(40, page)
@@ -66,74 +66,77 @@ func TestQueries(t *testing.T) {
 			require.Equal(t, stamp+"newer\n"+stamp+"older\n\n\n", shown(m))
 		})
 
-		t.Run("new keys change the keys the table queries", func(t *testing.T) {
-			mockRows, asked := asks(t, logstore.Page{})
+		t.Run(
+			"new fields change the columns the table queries",
+			func(t *testing.T) {
+				mockRows, asked := asks(t, logstore.Page{})
 
-			m, _ := New(mockRows).SetSize(40, page)
+				m, _ := New(mockRows).SetSize(40, page)
 
-			// Until a level or message appears, keys show in order of
-			// appearance.
-			for _, newKeys := range [][]string{{"a"}, {"Msg", "b"}, {"LVL"}} {
-				var cmd tea.Cmd
+				// Until a level or message appears, fields show in order of
+				// appearance.
+				for _, newFields := range [][]string{{"a"}, {"Msg", "b"}, {"LVL"}} {
+					var cmd tea.Cmd
 
-				m, cmd = m.Update(ingest.Ingested{NewKeys: newKeys})
-				cmd()
-			}
+					m, cmd = m.Update(ingest.Ingested{NewFields: newFields})
+					cmd()
+				}
 
-			var keys [][]string
-			for _, q := range *asked {
-				keys = append(keys, q.Keys)
-			}
+				var columns [][]string
+				for _, q := range *asked {
+					columns = append(columns, q.Fields)
+				}
 
-			// The Cmd's keys don't change when the model's do.
-			require.Equal(t, [][]string{
-				{"a"}, {"Msg", "a", "b"}, {"LVL", "Msg", "a", "b"},
-			}, keys)
-			require.Equal(t, []string{"a", "Msg", "b", "LVL"}, m.known)
-		})
+				// The Cmd's columns don't change when the model's do.
+				require.Equal(t, [][]string{
+					{"a"}, {"Msg", "a", "b"}, {"LVL", "Msg", "a", "b"},
+				}, columns)
+				require.Equal(t, []string{"a", "Msg", "b", "LVL"}, m.fields)
+			},
+		)
 
-		t.Run("keeps the time key out of the columns", func(t *testing.T) {
+		t.Run("keeps the time field out of the columns", func(t *testing.T) {
 			mockRows, asked := asks(t, logstore.Page{})
 
 			m, _ := New(mockRows).SetSize(40, page)
 			_, cmd := m.Update(ingest.Ingested{
-				NewKeys: []string{"time", "a", "msg", "level"},
-				TimeKey: "time",
+				NewFields: []string{"time", "a", "msg", "level"},
+				TimeField: "time",
 			})
 			cmd()
 
-			require.Equal(t, []string{"level", "msg", "a"}, (*asked)[0].Keys)
+			require.Equal(t, []string{"level", "msg", "a"}, (*asked)[0].Fields)
 		})
 
-		t.Run("shows the raw line when the time key is the only key",
+		t.Run("shows the raw line when the time field is the only field",
 			func(t *testing.T) {
 				mockRows, asked := asks(t, logstore.Page{})
 
 				m, _ := New(mockRows).SetSize(40, page)
 				_, cmd := m.Update(ingest.Ingested{
-					NewKeys: []string{"time"},
-					TimeKey: "time",
+					NewFields: []string{"time"},
+					TimeField: "time",
 				})
 				cmd()
 
-				require.Equal(t, []string{"_raw"}, (*asked)[0].Keys)
+				require.Equal(t, []string{"_raw"}, (*asked)[0].Fields)
 			},
 		)
 
-		t.Run("updates the columns when the time key arrives after the keys",
+		t.Run("updates the columns when the time field arrives late",
 			func(t *testing.T) {
 				mockRows, asked := asks(t, logstore.Page{})
 
 				m, _ := New(mockRows).SetSize(40, page)
 
-				// The first lines have no time, so the report has no time key
-				// yet and the key still shows. A report that adds no key still
-				// changes the columns, and later reports keep carrying the
-				// time key.
+				// The first lines have no time, so the report has no time field
+				// yet and "time" shows as a column. A report that adds no field
+				// still changes the columns, and later reports keep carrying
+				// the time field.
 				for _, msg := range []ingest.Ingested{
-					{NewKeys: []string{"time", "msg"}},
-					{TimeKey: "time"},
-					{TimeKey: "time"},
+					{NewFields: []string{"time", "msg"}},
+					{TimeField: "time"},
+					{TimeField: "time"},
 				} {
 					var cmd tea.Cmd
 
@@ -141,14 +144,14 @@ func TestQueries(t *testing.T) {
 					cmd()
 				}
 
-				var keys [][]string
+				var columns [][]string
 				for _, q := range *asked {
-					keys = append(keys, q.Keys)
+					columns = append(columns, q.Fields)
 				}
 
 				require.Equal(t, [][]string{
 					{"msg", "time"}, {"msg"}, {"msg"},
-				}, keys)
+				}, columns)
 			},
 		)
 
@@ -166,16 +169,16 @@ func TestQueries(t *testing.T) {
 
 			m, _ := New(mockRows).SetSize(40, page)
 
-			from := &logstore.Key{TS: time.Unix(0, 50), ID: 5}
+			from := &logstore.Cursor{TS: time.Unix(0, 50), ID: 5}
 			m.from = from
 
 			m, cmd := m.Update(ingest.Ingested{Rows: 9})
 			cmd()
 
 			require.Equal(t, []logstore.PageQuery{{
-				From:  from,
-				Limit: page,
-				Keys:  []string{"_raw"},
+				From:   from,
+				Limit:  page,
+				Fields: []string{"_raw"},
 			}}, *asked)
 			require.Same(t, from, m.from)
 		})
@@ -194,21 +197,21 @@ func TestQueries(t *testing.T) {
 	})
 
 	t.Run("PageMsg", func(t *testing.T) {
-		t.Run("drops a page queried with old keys", func(t *testing.T) {
+		t.Run("drops a page queried with old columns", func(t *testing.T) {
 			mockRows := table_mock.NewMockRows(gomock.NewController(t))
 			mockRows.EXPECT().
 				Page(gomock.Any(), gomock.Cond(func(q logstore.PageQuery) bool {
-					return q.Keys[0] == "_raw"
+					return q.Fields[0] == "_raw"
 				})).
 				Return(logstore.Page{Rows: cellRows([]string{"old"})}, nil)
 			mockRows.EXPECT().
 				Page(gomock.Any(), gomock.Cond(func(q logstore.PageQuery) bool {
-					return q.Keys[0] == "msg"
+					return q.Fields[0] == "msg"
 				})).
 				Return(logstore.Page{Rows: cellRows([]string{"new"})}, nil)
 
 			m, oldCmd := New(mockRows).SetSize(40, page)
-			m, newCmd := m.Update(ingest.Ingested{NewKeys: []string{"msg"}})
+			m, newCmd := m.Update(ingest.Ingested{NewFields: []string{"msg"}})
 
 			m, _ = m.Update(newCmd())
 			m, _ = m.Update(oldCmd())
@@ -312,7 +315,7 @@ func TestQueries(t *testing.T) {
 
 			m, _ := New(mockRows).SetSize(40, page)
 
-			from := &logstore.Key{ID: 5}
+			from := &logstore.Cursor{ID: 5}
 			m.from = from
 
 			m, cmd := m.SetSize(40, 10)
@@ -339,14 +342,14 @@ func TestQueries(t *testing.T) {
 	})
 
 	t.Run("SetFilter", func(t *testing.T) {
-		onlyErrors := logstore.Match{Key: "level", Value: "error"}
+		onlyErrors := logstore.Match{Field: "level", Value: "error"}
 
 		t.Run("queries with the filter and keeps the view", func(t *testing.T) {
 			mockRows, asked := asks(t, logstore.Page{})
 
 			m, _ := New(mockRows).SetSize(40, page)
 
-			from := &logstore.Key{ID: 5}
+			from := &logstore.Cursor{ID: 5}
 			m.from = from
 
 			_, cmd := m.SetFilter(onlyErrors)
@@ -355,7 +358,7 @@ func TestQueries(t *testing.T) {
 			require.Equal(t, []logstore.PageQuery{{
 				From:   from,
 				Limit:  page,
-				Keys:   []string{"_raw"},
+				Fields: []string{"_raw"},
 				Filter: onlyErrors,
 			}}, *asked)
 		})
@@ -434,15 +437,15 @@ func TestKeys(t *testing.T) {
 			cmd()
 
 			require.Equal(t, []logstore.PageQuery{{
-				Move:  tc.move,
-				Limit: page,
-				Keys:  []string{"_raw"},
+				Move:   tc.move,
+				Limit:  page,
+				Fields: []string{"_raw"},
 			}}, *asked, name)
 		}
 	})
 
 	t.Run("a page sets from and resets the move", func(t *testing.T) {
-		from := &logstore.Key{TS: time.Unix(0, 50), ID: 5}
+		from := &logstore.Cursor{TS: time.Unix(0, 50), ID: 5}
 		mockRows, asked := asks(t, logstore.Page{
 			From: from,
 			Rows: rawRows("five"),
@@ -465,10 +468,10 @@ func TestKeys(t *testing.T) {
 		cmd()
 
 		require.Equal(t, logstore.PageQuery{
-			From:  from,
-			Move:  -1,
-			Limit: page,
-			Keys:  []string{"_raw"},
+			From:   from,
+			Move:   -1,
+			Limit:  page,
+			Fields: []string{"_raw"},
 		}, (*asked)[1])
 	})
 
@@ -477,7 +480,7 @@ func TestKeys(t *testing.T) {
 			mockRows, _ := asks(t, logstore.Page{})
 
 			m, _ := New(mockRows).SetSize(40, page)
-			m.from = &logstore.Key{ID: 5}
+			m.from = &logstore.Cursor{ID: 5}
 			require.False(t, m.Following())
 
 			m, cmd := m.Update(press(tea.KeyPgUp))
@@ -488,7 +491,7 @@ func TestKeys(t *testing.T) {
 
 	t.Run("two presses before a page send both", func(t *testing.T) {
 		mockRows, asked := asks(t, logstore.Page{
-			From: &logstore.Key{ID: 8},
+			From: &logstore.Cursor{ID: 8},
 		})
 
 		m, _ := New(mockRows).SetSize(40, page)
@@ -513,7 +516,7 @@ func TestKeys(t *testing.T) {
 
 		m, _ = m.Update(fresh)
 		require.Zero(t, m.move)
-		require.Equal(t, &logstore.Key{ID: 8}, m.from)
+		require.Equal(t, &logstore.Cursor{ID: 8}, m.from)
 	})
 
 	t.Run("keys don't query before the size is known", func(t *testing.T) {

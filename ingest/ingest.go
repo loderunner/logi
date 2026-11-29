@@ -15,8 +15,8 @@ const (
 
 // Appender stores rows. *logstore.Writer satisfies it.
 //
-// The Appender owns the schema: it adds a column the first time it sees a key
-// in fields.
+// The Appender owns the schema: it adds a column the first time it sees a
+// field.
 type Appender interface {
 	// Append stores a row: its id, its time, the line's text as raw, the
 	// words to search as vals and the flattened fields. A ts must be
@@ -31,16 +31,16 @@ type Appender interface {
 	// Restamp sets ts on every row with an id below beforeID, including rows
 	// appended but not yet flushed.
 	Restamp(beforeID int64, ts time.Time) error
-	// Flush makes the appended rows visible to queries. It returns the keys
-	// that Append has added as columns since the last Flush, in the order it
-	// added them.
+	// Flush makes the appended rows visible to queries. It returns the
+	// fields that Append has added as columns since the last Flush, in the
+	// order it added them.
 	Flush() ([]string, error)
 }
 
 // Options configures Run.
 type Options struct {
-	// TimeField is the key of the time field, exactly as the line flattens
-	// it, such as "log.time". "" detects the field among the usual names.
+	// TimeField is the time field, exactly as the line flattens it, such as
+	// "log.time". "" detects the field among the usual names.
 	TimeField string
 }
 
@@ -50,11 +50,12 @@ type Ingested struct {
 	Rows int64
 	// Bytes is the input offset just after the last stored row.
 	Bytes int64
-	// NewKeys lists the keys stored for the first time since the last report.
-	NewKeys []string
-	// TimeKey is the key of the time field, or "" until a line has fixed it.
-	// Every report after that carries it.
-	TimeKey string
+	// NewFields lists the fields stored for the first time since the last
+	// report.
+	NewFields []string
+	// TimeField is the time field, or "" until a line has fixed it. Every
+	// report after that carries it.
+	TimeField string
 	// EOF is true on the last report, when the input has ended.
 	EOF bool
 }
@@ -66,14 +67,14 @@ type Ingested struct {
 //
 // The timestamp comes from the time field, which the first line with a
 // parseable one fixes for the rest of the run (see stamper). With
-// opts.TimeField, that key is the only candidate. Until the field is fixed, a
+// opts.TimeField, that field is the only candidate. Until the field is fixed, a
 // row has its arrival time. After that, a row without a usable time takes the
 // previous row's, so it sorts next to its neighbours. When the field is fixed
 // on a row after the first, Run restamps the rows before it with that row's
 // time, once.
 //
 // Run flushes after flushRows unflushed rows or every flushInterval (10,000
-// rows or 100ms), whichever comes first, then calls notify with the keys the
+// rows or 100ms), whichever comes first, then calls notify with the fields the
 // flush added. It skips a flush when there are no new rows. When lines
 // closes, it flushes and calls notify with EOF set. When ctx ends, it flushes
 // and returns without setting EOF.
@@ -90,7 +91,7 @@ func Run(
 	parser := newFlattener()
 
 	var (
-		stamps  = stamper{field: opts.TimeField}
+		stamps  = stamper{named: opts.TimeField}
 		total   int64
 		lastEnd int64
 		pending int
@@ -101,7 +102,7 @@ func Run(
 			return nil
 		}
 
-		newKeys, err := w.Flush()
+		newFields, err := w.Flush()
 		if err != nil {
 			return fmt.Errorf("flush: %w", err)
 		}
@@ -109,10 +110,10 @@ func Run(
 		pending = 0
 
 		notify(Ingested{
-			Rows:    total,
-			Bytes:   lastEnd,
-			NewKeys: newKeys,
-			TimeKey: stamps.key,
+			Rows:      total,
+			Bytes:     lastEnd,
+			NewFields: newFields,
+			TimeField: stamps.field,
 		})
 
 		return nil
@@ -135,10 +136,10 @@ func Run(
 				}
 
 				notify(Ingested{
-					Rows:    total,
-					Bytes:   lastEnd,
-					TimeKey: stamps.key,
-					EOF:     true,
+					Rows:      total,
+					Bytes:     lastEnd,
+					TimeField: stamps.field,
+					EOF:       true,
 				})
 
 				return nil
