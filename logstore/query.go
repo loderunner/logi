@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -83,9 +84,7 @@ type Page struct {
 // otherwise be short of rows that exist above it, so the page stays full
 // near the oldest row.
 //
-// Only the rows that q.Filter keeps count. The rows are read last, in a
-// separate query, so rows that arrive in between can push the selection to
-// another line, which Line reports.
+// Only the rows that q.Filter keeps count.
 func (s *Store) Page(ctx context.Context, q PageQuery) (Page, error) {
 	if q.Limit <= 0 {
 		return Page{}, nil
@@ -97,147 +96,137 @@ func (s *Store) Page(ctx context.Context, q PageQuery) (Page, error) {
 	filter := render(q.Filter, s.columns)
 	s.mu.RUnlock()
 
-	selected, err := s.selection(ctx, q, filter)
-	if err != nil || selected == nil {
-		return Page{}, err
-	}
+	// While the table follows, the page is the newest rows, so it needs no
+	// window. A nil top reads from the newest row.
+	var top, selected *Cursor
 
-	above, err := s.cursorsAround(ctx, selected, ">", "ASC", q.Limit-1, filter)
-	if err != nil {
-		return Page{}, err
-	}
+	if q.Selected != nil || q.Move > 0 || q.Oldest {
+		cursors, start, err := s.window(ctx, q, filter)
+		if err != nil || len(cursors) == 0 {
+			return Page{}, err
+		}
 
-	below, err := s.cursorsAround(ctx, selected, "<=", "DESC", q.Limit, filter)
-	if err != nil {
-		return Page{}, err
-	}
+		i := min(max(start+q.Move, 0), len(cursors)-1)
 
-	line := min(max(q.Line, 0), q.Limit-1, len(above))
-	line = max(line, min(q.Limit-len(below), len(above)))
+		// i is also the number of newer rows above the selection, and the
+		// window holds enough of them to fill a page when they exist.
+		line := min(max(q.Line, 0), q.Limit-1, i)
+		line = max(line, min(q.Limit-(len(cursors)-i), i))
 
-	top := selected
-	if line > 0 {
-		top = &above[line-1]
+		selected = &cursors[i]
+		top = &cursors[i-line]
 	}
 
 	rows, err := s.rowsFrom(ctx, top, q.Limit, q.Fields, filter)
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return Page{}, err
 	}
 
-	for i, row := range rows {
-		if row.ID == selected.ID {
-			line = i
+	if selected == nil {
+		selected = rows[0].Cursor()
+	}
 
-			break
-		}
+	// Rows that arrived after the window was read can push the selected row
+	// to another line, or, in the rarest case, off the page.
+	line := slices.IndexFunc(
+		rows,
+		func(r Row) bool { return r.ID == selected.ID },
+	)
+	if line < 0 {
+		line = len(rows) - 1
+		selected = rows[line].Cursor()
 	}
 
 	return Page{Rows: rows, Selected: selected, Line: line}, nil
 }
 
-// selection returns the row that q selects, or nil when no row matches.
-func (s *Store) selection(
+// window returns the cursors around where the selection of q starts, newest
+// first, and the index of the start among them. It has enough of them on each
+// side of the start to move the selection by q.Move and to fill a page around
+// it, wherever it lands. It reads only cursors, in one query, because sorting
+// whole rows costs more than reading the page's rows again.
+func (s *Store) window(
 	ctx context.Context,
 	q PageQuery,
 	filter condition,
-) (*Cursor, error) {
-	var (
-		start *Cursor
-		err   error
-	)
+) ([]Cursor, int, error) {
+	// The one extra newer row covers a start that has no match below it, and
+	// so is itself a newer row.
+	older := q.Limit + max(q.Move, 0)
+	newer := q.Limit + max(-q.Move, 0)
 
-	if q.Oldest {
-		start, err = s.first(ctx, nil, "<=", "ASC", filter)
-	} else {
-		start, err = s.first(ctx, q.Selected, "<=", "DESC", filter)
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	if start == nil && q.Selected != nil && !q.Oldest {
-		start, err = s.first(ctx, q.Selected, ">", "ASC", filter)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if start == nil || q.Move == 0 {
-		return start, nil
-	}
-
-	if q.Move > 0 {
-		// The cursors start at start, so index q.Move is q.Move rows older.
-		cursors, err := s.cursorsAround(
-			ctx, start, "<=", "DESC", q.Move+1, filter,
+	part := func(c condition, order string, limit int) (string, []any) {
+		where, args := whereClause(c, filter)
+		query := fmt.Sprintf(
+			"SELECT id, ts FROM logs%s ORDER BY ts %s, id %s LIMIT ?",
+			where,
+			order,
+			order,
 		)
-		if err != nil {
-			return nil, err
-		}
 
-		return &cursors[len(cursors)-1], nil
+		return query, append(args, limit)
 	}
 
-	// The cursors start at the row just above start, so the last one is
-	// -q.Move rows newer, or the newest row.
-	cursors, err := s.cursorsAround(ctx, start, ">", "ASC", -q.Move, filter)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(cursors) == 0 {
-		return start, nil
-	}
-
-	return &cursors[len(cursors)-1], nil
-}
-
-// first returns the first cursor that cursorsAround returns for the same
-// arguments, or nil when there is none.
-func (s *Store) first(
-	ctx context.Context,
-	from *Cursor,
-	op string,
-	order string,
-	filter condition,
-) (*Cursor, error) {
-	cursors, err := s.cursorsAround(ctx, from, op, order, 1, filter)
-	if err != nil || len(cursors) == 0 {
-		return nil, err
-	}
-
-	return &cursors[0], nil
-}
-
-// cursorsAround returns the cursors of the rows whose cursor compares to from
-// with op, in the given order, up to limit of them. A nil from matches every
-// row. Only the rows that filter keeps count.
-func (s *Store) cursorsAround(
-	ctx context.Context,
-	from *Cursor,
-	op string,
-	order string,
-	limit int,
-	filter condition,
-) ([]Cursor, error) {
-	where, args := whereClause(cursorFilter(from, op), filter)
-
-	query := fmt.Sprintf(
-		"SELECT id, ts FROM logs%s ORDER BY ts %s, id %s LIMIT ?",
-		where,
-		order,
-		order,
+	var (
+		query string
+		args  []any
 	)
 
-	rows, err := s.db.QueryContext(ctx, query, append(args, limit)...)
+	switch {
+	case q.Oldest:
+		query, args = part(condition{}, "ASC", newer+1)
+	case q.Selected == nil:
+		query, args = part(condition{}, "DESC", older)
+	default:
+		below, belowArgs := part(cursorFilter(q.Selected, "<="), "DESC", older)
+		above, aboveArgs := part(cursorFilter(q.Selected, ">"), "ASC", newer)
+		query = fmt.Sprintf(
+			"SELECT * FROM (%s) UNION ALL SELECT * FROM (%s) "+
+				"ORDER BY ts DESC, id DESC",
+			below,
+			above,
+		)
+		args = append(belowArgs, aboveArgs...)
+	}
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query cursors: %w", err)
+		return nil, 0, fmt.Errorf("query cursors: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	var cursors []Cursor
+	cursors, err := scanCursors(rows, older+newer)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	switch {
+	case q.Oldest:
+		slices.Reverse(cursors)
+
+		return cursors, len(cursors) - 1, nil
+	case q.Selected == nil:
+		return cursors, 0, nil
+	}
+
+	start := 0
+	for start < len(cursors) && cursors[start].newerThan(*q.Selected) {
+		start++
+	}
+
+	// Without a match at or below q.Selected, the nearest one above is the
+	// oldest of the cursors read.
+	return cursors, min(start, len(cursors)-1), nil
+}
+
+// newerThan reports whether c comes after other in the (ts, id) order.
+func (c Cursor) newerThan(other Cursor) bool {
+	return c.TS.After(other.TS) || c.TS.Equal(other.TS) && c.ID > other.ID
+}
+
+// scanCursors reads rows of id and ts into Cursors.
+func scanCursors(rows *sql.Rows, limit int) ([]Cursor, error) {
+	cursors := make([]Cursor, 0, limit)
 
 	for rows.Next() {
 		var (
@@ -245,7 +234,7 @@ func (s *Store) cursorsAround(
 			ts int64
 		)
 
-		err = rows.Scan(&c.ID, &ts)
+		err := rows.Scan(&c.ID, &ts)
 		if err != nil {
 			return nil, fmt.Errorf("scan cursor: %w", err)
 		}
@@ -254,7 +243,7 @@ func (s *Store) cursorsAround(
 		cursors = append(cursors, c)
 	}
 
-	err = rows.Err()
+	err := rows.Err()
 	if err != nil {
 		return nil, fmt.Errorf("read cursors: %w", err)
 	}
@@ -280,6 +269,27 @@ func cursorFilter(c *Cursor, op string) condition {
 	}
 }
 
+// selectColumns returns the columns to select for rows of fields: id, ts,
+// raw, then one value per field. The caller holds s.mu.
+func (s *Store) selectColumns(fields []string) string {
+	var b strings.Builder
+
+	b.WriteString("id, ts, raw")
+
+	for _, field := range fields {
+		// A field with no column has no value in any row. The column name is
+		// generated, so it needs no escaping beyond the quotes.
+		name, ok := s.columns[field]
+		if ok {
+			fmt.Fprintf(&b, `, COALESCE("%s", '')`, name)
+		} else {
+			b.WriteString(", ''")
+		}
+	}
+
+	return b.String()
+}
+
 // rowsFrom returns up to limit rows, newest first, starting at from, which is
 // the newest row when nil. Each Row has one value per entry in fields. Only the
 // rows that filter keeps count.
@@ -290,32 +300,18 @@ func (s *Store) rowsFrom(
 	fields []string,
 	filter condition,
 ) ([]Row, error) {
-	var query strings.Builder
-
-	query.WriteString("SELECT id, ts, raw")
-
 	s.mu.RLock()
-
-	for _, field := range fields {
-		// A field with no column has no value in any row. The column name is
-		// generated, so it needs no escaping beyond the quotes.
-		name, ok := s.columns[field]
-		if ok {
-			fmt.Fprintf(&query, `, COALESCE("%s", '')`, name)
-		} else {
-			query.WriteString(", ''")
-		}
-	}
-
+	columns := s.selectColumns(fields)
 	s.mu.RUnlock()
 
 	where, args := whereClause(cursorFilter(from, "<="), filter)
+	query := fmt.Sprintf(
+		"SELECT %s FROM logs%s ORDER BY ts DESC, id DESC LIMIT ?",
+		columns,
+		where,
+	)
 
-	query.WriteString(" FROM logs")
-	query.WriteString(where)
-	query.WriteString(" ORDER BY ts DESC, id DESC LIMIT ?")
-
-	rows, err := s.db.QueryContext(ctx, query.String(), append(args, limit)...)
+	rows, err := s.db.QueryContext(ctx, query, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("query rows: %w", err)
 	}
