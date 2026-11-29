@@ -1,4 +1,10 @@
-package main
+// Package synth makes synthetic JSONL application logs, for genlogs, tests and
+// benchmarks.
+//
+// The output has nested objects, an array field, fields that appear on only
+// some lines, about 2% out-of-order timestamps and about 0.1% lines that
+// aren't JSON.
+package synth
 
 import (
 	"bufio"
@@ -12,20 +18,20 @@ import (
 	"uuid"
 )
 
-// options controls what write and stream produce.
-type options struct {
-	// Size is the approximate number of bytes write produces. It stops at the
+// Options controls what Write and Stream produce.
+type Options struct {
+	// Size is the approximate number of bytes Write produces. It stops at the
 	// first line boundary past Size.
 	Size int64
 	// Seed makes the output deterministic, except for request IDs and, in
-	// stream, the timestamps.
+	// Stream, the timestamps.
 	Seed uint64
 	// Start is the timestamp of the first line. The zero value means the
-	// current time. write advances it by simulated gaps. stream fixes the
+	// current time. Write advances it by simulated gaps. Stream fixes the
 	// offset between Start and the current time when it begins, and keeps that
 	// offset as the real clock runs.
 	Start time.Time
-	// Rate is the average number of lines per second stream produces.
+	// Rate is the average number of lines per second Stream produces.
 	Rate float64
 }
 
@@ -115,7 +121,7 @@ var (
 )
 
 // generator produces log lines. A line's timestamp comes from the caller, so
-// write can simulate a clock and stream can use the real one.
+// Write can simulate a clock and Stream can use the real one.
 type generator struct {
 	r     *rand.Rand
 	stack string
@@ -149,10 +155,10 @@ func (g *generator) line(t time.Time) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-// write writes synthetic log lines to w, as fast as it can, until about
+// Write writes synthetic log lines to w, as fast as it can, until about
 // opts.Size bytes have been written. The timestamps start at opts.Start and
 // advance by a random gap of up to 40 ms per line.
-func write(w io.Writer, opts options) error {
+func Write(w io.Writer, opts Options) error {
 	g := newGenerator(opts.Seed)
 	bw := bufio.NewWriterSize(w, 1<<20)
 
@@ -186,12 +192,12 @@ func write(w io.Writer, opts options) error {
 	return nil
 }
 
-// stream writes one line at a time to w until ctx is done. Each line is stamped
+// Stream writes one line at a time to w until ctx is done. Each line is stamped
 // with the current time plus a fixed offset, which is zero unless opts.Start is
 // set. The gaps between lines are exponentially distributed around 1/opts.Rate
 // seconds, so the output is bursty like a real service. It does not buffer, so
 // a reader sees each line as soon as it is written.
-func stream(ctx context.Context, w io.Writer, opts options) error {
+func Stream(ctx context.Context, w io.Writer, opts Options) error {
 	g := newGenerator(opts.Seed)
 
 	var offset time.Duration

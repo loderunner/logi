@@ -8,9 +8,7 @@
 // -start-time, the first line gets that time, and a stream then runs its clock
 // in real time from there.
 //
-// The output has nested objects, an array field, fields that appear on only
-// some lines, about 2% out-of-order timestamps and about 0.1% lines that
-// aren't JSON.
+// The lines come from package synth.
 //
 // If the reader closes the pipe, genlogs exits with status 0, as it does on
 // SIGINT.
@@ -25,6 +23,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/loderunner/logi/synth"
 )
 
 func main() {
@@ -85,7 +85,7 @@ func run() error {
 		return runStream(*rate, *seed, startTime)
 	}
 
-	return write(os.Stdout, options{
+	return synth.Write(os.Stdout, synth.Options{
 		Size:  int64(*sizeMB) << 20,
 		Seed:  *seed,
 		Start: startTime,
@@ -106,5 +106,9 @@ func runStream(rate float64, seed uint64, start time.Time) error {
 	)
 	defer stop()
 
-	return stream(ctx, os.Stdout, options{Seed: seed, Rate: rate, Start: start})
+	return synth.Stream(
+		ctx,
+		os.Stdout,
+		synth.Options{Seed: seed, Rate: rate, Start: start},
+	)
 }

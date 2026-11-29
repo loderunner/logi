@@ -37,6 +37,16 @@ tasks:
     cmds:
       - go test -race ./...
 
+  bench:
+    desc: Run the benchmarks
+    cmds:
+      - go test -run '^$' -bench . -benchmem ./... {{.CLI_ARGS}}
+
+  bench:compare:
+    desc: "Compare the benchmarks with a base ref: task bench:compare -- main out/"
+    cmds:
+      - scripts/bench.sh {{.CLI_ARGS}}
+
   build:
     desc: Build the binaries into bin/
     cmds:
