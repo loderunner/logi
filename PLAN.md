@@ -214,26 +214,31 @@ the same ingest path for both:
     When the table doesn't have focus, the selected row stays highlighted, but
     faint, so you can see where Tab will bring you back.
   - `↑`/`↓` move the selection one row. The view scrolls one row only when the
-    selection would leave the screen, as in `htop`. `↑` on the newest row
-    leaves the table (see Focus).
-  - Paging moves the view by one page, which is the height of the table, and
-    keeps the selection on the same screen line. Past either end, the
-    selection stops on the first or last row. The paging keys are
-    PgUp/PgDn, Shift+`↑`/`↓` and Cmd+`↑`/`↓`, because MacBook keyboards have
-    no PgUp/PgDn keys. Cmd reaches logi only in terminals that pass it on,
-    through the kitty keyboard protocol, as `super+up` and `super+down`;
-    Terminal.app, iTerm2, kitty and Ghostty keep it by default. Shift is the
-    one the key hints show. There are no jump keys, because Home/End scroll
-    columns.
-  - While the newest row is selected, the table follows new rows, and the
-    status bar shows `following`. Moving the selection off the newest row
-    pauses following, and the status bar shows `paused`. The view stays
-    anchored on the top row's `(ts, id)`, and the selection stays on its row,
-    so late lines don't shift what you're reading. Selecting the newest row
-    again resumes following.
-  - A line that arrives late with an old time can appear below the top row,
-    but the top row never moves. It can push the selection down a line, and
-    the selection stays on the same row while it is on screen.
+    selection would leave the screen, as in `htop`. `↑` leaves the table (see
+    Focus) only when the selection is the newest row there is. While paused,
+    newer rows can be above the screen, and `↑` scrolls to them.
+  - Paging scrolls the view by one page, which is the height of the table, and
+    keeps the selection on the same screen line. When the view can't scroll a
+    whole page, it scrolls as far as it can, and the selection moves the rest
+    of the page, stopping on the first or last row. At the oldest end, the
+    selection is on the bottom line under a full page. The paging keys are
+    PgUp/PgDn and Shift+`↑`/`↓`, because MacBook keyboards have no PgUp/PgDn
+    keys. Shift is the one the key hints show.
+  - Home selects the newest row and resumes following. End selects the oldest
+    row. On macOS, Cmd+`↑`/`↓` reach logi as Home/End.
+  - The table follows new rows at startup, with the newest row selected on the
+    top line, and the status bar shows `following`. Moving the selection off
+    the newest row pauses following, and the status bar shows `paused`. Only
+    Home resumes it: moving back to the newest row with `↑` or paging keeps
+    the table paused, and new rows arrive above the screen. Focus moving in
+    and out of the table doesn't change it.
+  - The view is anchored on the selected row's `(ts, id)` and its screen line,
+    so late lines don't shift what you're reading. A line that arrives late
+    with an old time pushes the rows above the selection up when it lands
+    there, and the top row can leave the screen. When it lands below, it
+    pushes only the rows below the selection down.
+  - When the filter changes, the selection keeps its row if the row still
+    matches, and otherwise its screen line, limited to the rows there are.
 - **Default columns.** Every known field except `_raw` and the time field. The
   timestamp comes first, then a level-like field and a message-like field when
   detected, then every other field in the order it first appeared. When `_raw`
@@ -259,8 +264,8 @@ the same ingest path for both:
   - The timestamp shows as `01-02 15:04:05.000` in local time: 18 cells,
     because it's on screen at all times.
   - When the columns are wider than the pane, `←`/`→` scroll them by whole
-    columns, and Home/End jump to the first or last column. Scrolling stops
-    once the last column is fully in view. The offset is clamped when the
+    columns, and Shift+`←`/`→` jump to the first or last column. Scrolling
+    stops once the last column is fully in view. The offset is clamped when the
     columns change, and adding a column at the end doesn't move the view.
   - Whole columns fill the pane from the offset. The space left shows the
     next column cut off, so `→` brings it fully into view.
@@ -272,7 +277,8 @@ the same ingest path for both:
 - **Detail pane.** Enter opens the selected row's pretty-printed JSON in
   place of the table. Names are blue, strings green, numbers yellow, booleans
   cyan and `null` gray. Long lines wrap. `↑`/`↓` scroll it by one line. Esc
-  closes it. It pages with the same keys as the table.
+  closes it. It pages with the same keys as the table, and Home/End jump to
+  the top or the bottom of the JSON.
 - **Column picker**
   - `c` opens it, with type-to-narrow search over all known fields except
     `_raw`. Space toggles an entry. The timestamp isn't an entry, because it
@@ -311,8 +317,8 @@ the same ingest path for both:
     goes to the newest row. Up retraces it, from the newest row only: on any
     other row, `↑` moves the selection. Hidden panes are skipped.
   - Tab into the table lands on the selected row, not the header. Entering
-    the table with `↓` from the header selects the newest row, which resumes
-    following.
+    the table with `↓` from the header selects the newest row. Neither
+    resumes following, which only Home does.
   - `/` focuses the filter, and unhides it if it was hidden. It does nothing
     while the detail pane is shown, which Esc closes first.
   - The table has focus at startup.
@@ -320,8 +326,8 @@ the same ingest path for both:
   removed from the filter text input's key map; `→` still moves its
   cursor.
 - **Quit.** `q` (outside the filter) or Ctrl+C.
-- **Keys in the table.** `←`/`→` and Home/End scroll columns only while the
-  table has focus, its header included. The histogram and the filter use
+- **Keys in the table.** `←`/`→` and Shift+`←`/`→` scroll columns only while
+  the table has focus, its header included. The histogram and the filter use
   them for their own cursors.
 - **Keys outside the filter.** `+`, `-`, `=`, `c` and `q` act only when
   the filter doesn't have focus. While it does, they're typed as text.
@@ -333,7 +339,8 @@ the same ingest path for both:
     `^C quit`, because `/` and `q` are typed as text there. In the detail
     pane, it has no `/ filter`, because `/` does nothing there.
   - Pane keys:
-    - Row: `↑↓ select`, `⇧↑↓ page`, `⏎ detail`, `←→ columns`, `c picker`.
+    - Row: `↑↓ select`, `⇧↑↓ page`, `home follow` (only while paused),
+      `⏎ detail`, `←→ columns`, `c picker`.
     - Header: `⏎ flip order`, `←→ columns`.
     - Histogram: `←→ cursor`, `+- zoom`, `= live`.
     - Filter: `⏎ apply`.
@@ -433,10 +440,10 @@ one feature.
 |---|---|---|
 | F1 | Enter opens a row's pretty-printed JSON in a frame titled with its timestamp, Esc closes it. | `tui/detail`. |
 | F2 | `/` focuses a filter bar. `level:error` plus Enter filters the table. Typos show an inline error. | `tui/filterbar`, `kql` with a single `field:value` term parsed into a `logstore.Filter`, which `logstore` renders as `WHERE`, cancelling superseded queries. The root model applies it on Enter, and shows a parse error under the bar. |
-| F3 | `↑`/`↓` move a highlighted row, and the view scrolls only at the edges. PgUp/PgDn, Shift+`↑`/`↓` and Cmd+`↑`/`↓` page the table and the detail pane. Enter opens the selected row. Following pauses while another row than the newest is selected. | A selection in the table, kept by its row while late lines arrive, paging that keeps it on its screen line, follow tied to selecting the newest row, `shift+up`/`shift+down` and `super+up`/`super+down` bindings next to `pgup`/`pgdown`. |
+| F3 | `↑`/`↓` move a highlighted row, and the view scrolls only at the edges. PgUp/PgDn and Shift+`↑`/`↓` page the table and the detail pane. Home selects the newest row and follows, End the oldest. Enter opens the selected row. Moving off the newest row pauses following, and late lines don't move the selected row. | A page query anchored on the selection: `PageQuery` takes the selected cursor (nil to follow), a move and a screen line, and `logstore` limits them at both ends, keeping the page full. A selection in the table kept by its row and screen line, paging that keeps it on its screen line, following as its own state, `shift+up`/`shift+down` next to `pgup`/`pgdown`, Home/End in the table and the detail pane. |
 | F4 | `↓` in the filter moves focus to the table, and `↑` on the newest row moves it back. The selected row turns faint while the table doesn't have focus. | Focus chain in the root model, the table leaving on `↑` from the newest row through a message, `Focus` and `Blur` on the table. |
 | F5 | Tab cycles focus between the filter and the table, landing on the selected row. | Tab in the root's key map, walking the same chain as the arrows. |
-| F6 | A header row shows the column names. `↑`/`↓` stop on it between the filter and the newest row. | Header row cut with `…` to the column widths, the header as a focus stop, `↓` from it selecting the newest row. |
+| F6 | A header row shows the column names. `↑`/`↓` stop on it between the filter and the newest row. | Header row cut with `…` to the column widths, the header as a focus stop, `↓` from it selecting the newest row without resuming following. |
 | F7 | `service:billing AND (level:warn OR level:error)`, `NOT level:debug`. | Boolean operators, parentheses, implicit AND. |
 | F8 | `http.status>=500`. | Numeric comparisons with `TRY_CAST`. |
 | F9 | `msg:cache*`, `msg:*timeout`, `msg:*reset*`. | Wildcards at the front and back. |
@@ -448,7 +455,7 @@ one feature.
 | F15 | Zooming or panning narrows the table to the visible window. | Window combined with the filter (AND) in table queries. |
 | F16 | `=` jumps back to the live edge and follows. Panning away stops following. | Pinned and unpinned states, linked to table follow. |
 | F17 | `c` opens a column picker, with "All fields" and every field checked. Unchecking a field hides its column, and new fields then stay hidden. | `tui/picker`, "All fields" entry, list of known fields with type-to-narrow search. |
-| F18 | Adding columns past the screen width makes the table scroll: `←`/`→` by one column, Home/End to the first or last. The timestamp stays put, and `‹`/`›` in the header show hidden columns. | Column offset with clamping, timestamp pinned first behind `│`, header markers, the next column cut off at the right edge, the 18-cell local timestamp, `↵` for newlines. |
+| F18 | Adding columns past the screen width makes the table scroll: `←`/`→` by one column, Shift+`←`/`→` to the first or last. The timestamp stays put, and `‹`/`›` in the header show hidden columns. | Column offset with clamping, timestamp pinned first behind `│`, header markers, the next column cut off at the right edge, the 18-cell local timestamp, `↵` for newlines. |
 | F19 | Columns are remembered on the next run, including with another file. Fields missing from that file stay hidden until they appear. | `columns` written to and read from the config file: unset for "All fields", the shown fields for a list, `[]` for none. Writing a single key back to the selected config file. |
 | F20 | Ctrl+X in the picker restores the default columns. | Reset to "All fields", plus removing `columns` from the config file. |
 | F21 | Enter on the table header flips newest at the top or the bottom, with `▼`/`▲` on the timestamp header, and it's remembered. | Order toggle, follow at either end, persisted. |
