@@ -202,13 +202,13 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keyMap.Up):
-		return m.moveSelection(-1)
+		return m.moveSelection(-1, -1)
 	case key.Matches(msg, m.keyMap.Down):
-		return m.moveSelection(1)
+		return m.moveSelection(1, 1)
 	case key.Matches(msg, m.keyMap.PageUp):
-		return m.moveSelection(-m.height)
+		return m.moveSelection(-m.height, 0)
 	case key.Matches(msg, m.keyMap.PageDown):
-		return m.moveSelection(m.height)
+		return m.moveSelection(m.height, 0)
 	case key.Matches(msg, m.keyMap.Newest):
 		m.following = true
 		m.line = 0
@@ -236,16 +236,21 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 }
 
 // moveSelection asks to move the selection by n rows, positive for older
-// rows, and loads the page again. While the table follows, the newest row is
-// selected, so moving to newer rows does nothing, and moving to older rows
-// stops following.
-func (m Model) moveSelection(n int) (Model, tea.Cmd) {
+// rows, and its line by lines within the screen, and loads the page again.
+// The arrows move both, so the view scrolls only when the selection would
+// leave the screen. The page keys move only the rows, so the view scrolls
+// under a selection that keeps its line. The store stops both at the ends.
+//
+// While the table follows, the newest row is selected, so moving to newer
+// rows does nothing, and moving to older rows stops following.
+func (m Model) moveSelection(n, lines int) (Model, tea.Cmd) {
 	if m.following && n < 0 {
 		return m, nil
 	}
 
 	m.following = false
 	m.move += n
+	m.line = min(max(m.line+lines, 0), max(m.height-1, 0))
 
 	return m.refresh()
 }
