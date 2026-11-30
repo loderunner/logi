@@ -32,23 +32,17 @@ jobs:
 
       - run: task download
 
-      - name: Compare with the base
-        run: task bench:compare -- HEAD^1 bench-out
-
-      - name: Write the job summary
-        run: |
-          {
-            echo '```'
-            cat bench-out/benchstat.txt
-            echo '```'
-          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Run the benchmarks of the head and the base
+        run: scripts/bench.sh HEAD^1 bench-out
 
       # A pull request from a fork gets a read-only token, so it can't comment.
-      # Its results are in the job summary.
-      - name: Comment on the pull request
-        if: github.event.pull_request.head.repo.full_name == github.repository
+      # Its results are only in the job summary.
+      - name: Compare and report
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number || 0 }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: BASE_SHA=$(git rev-parse HEAD^1) scripts/bench-comment.sh bench-out
+        run: >-
+          go run ./scripts/benchcomp -pr "$PR"
+          -base-rev "$(git rev-parse HEAD^1)" -head-rev "$HEAD_SHA"
+          bench-out/base.txt bench-out/head.txt >>"$GITHUB_STEP_SUMMARY"

@@ -12,8 +12,8 @@ in-memory DuckDB. See [PLAN.md](PLAN.md) for the design and the deliverables
 ```
 main.go                 wiring: config, store, reader, ingest, TUI
 scripts/setup.sh        sets up a Linux dev machine (the cloud environment runs it)
-scripts/bench.sh        compares the benchmarks with a base ref (CI runs it on PRs)
-scripts/bench-comment.sh  reports that comparison in one comment on the PR
+scripts/bench.sh        runs the benchmarks of the working tree and a base ref
+scripts/benchcomp/      compares them, and reports in one comment on the PR
 config/                 flags, LOGI_ variables and the JSON config file
 cmd/genlogs/            streams synthetic logs to stdout, or writes a sized batch
 synth/                  makes the synthetic logs, for genlogs, tests and benchmarks
@@ -63,10 +63,11 @@ because DuckDB uses cgo. On a Linux remote machine with Nix, run
 - `task build`: `logi` and `genlogs` into `bin/`.
 - `task bench`: runs the benchmarks once. Pass flags after `--`, such as
   `task bench -- -bench Page`.
-- `task bench:compare -- <base-ref> <out-dir>`: compares the benchmarks with a
-  base ref, as CI does on each pull request. It takes about 5 minutes. CI
-  comments on the pull request only when a change is significant, and edits
-  that one comment on later pushes.
+- `task bench:compare -- <base-ref>`: compares the benchmarks with a base ref,
+  as CI does on each pull request, and prints the report. It takes about 5
+  minutes, and keeps the raw results in `bench-out/` (`OUT=<dir>` changes
+  that). CI comments on the pull request only when a change is significant,
+  and edits that one comment on later pushes.
 
 Before calling a change done, run `task generate fmt lint test build`.
 
